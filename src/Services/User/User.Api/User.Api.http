@@ -1,0 +1,48 @@
+# Manual requests for the User service. Open in VS Code (REST Client extension) or Rider.
+# Run first: docker compose -f deploy/compose/docker-compose.yml up -d
+#            dotnet run --project src/Services/User/User.Api
+@base = http://localhost:5090
+
+### Register
+POST {{base}}/auth/register
+Content-Type: application/json
+
+{ "email": "dana@example.com", "password": "Passw0rd!", "name": "Dana", "phone": "+972501234567" }
+
+### Login (copy accessToken / refreshToken into the variables below)
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "email": "dana@example.com", "password": "Passw0rd!" }
+
+@accessToken = paste-access-token
+@refreshToken = paste-refresh-token
+
+### Get my profile
+GET {{base}}/users/me
+Authorization: Bearer {{accessToken}}
+
+### Update my profile
+PUT {{base}}/users/me
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "name": "Dana Cohen", "phone": null }
+
+### Refresh (rotates the refresh token; reusing an old one revokes the whole family)
+POST {{base}}/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{refreshToken}}" }
+
+### Logout
+POST {{base}}/auth/logout
+Content-Type: application/json
+
+{ "refreshToken": "{{refreshToken}}" }
+
+### Public signing keys
+GET {{base}}/.well-known/jwks.json
+
+### Health
+GET {{base}}/health/ready

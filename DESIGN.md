@@ -52,6 +52,11 @@ An online store built as independently deployable microservices: users, product 
 | D12 | **GitHub Actions** → GHCR; **k3s** for production | K8s is more relevant than Swarm in the job market |
 | D13 | Money as **integer minor units (cents)** + ISO currency code | Avoids floating-point errors |
 | D14 | **Next.js** minimal storefront | Owner already knows it; backend is the focus |
+| D15 | **One project per service**, organized by folders (`Controllers/`, `Domain/`, `Data/`, `Auth/`, `Contracts/`, …) | Fewest moving parts; easy to explain; layering can be added later if a service grows |
+| D16 | User service uses **`AddIdentityCore<AppUser>`** + EF stores (users, roles, password hashing, lockout) and issues its **own RS256 JWTs**; no `MapIdentityApi` | Built-in Identity endpoints issue opaque tokens, which conflicts with RS256 + JWKS (§5) |
+| D17 | **Refresh tokens:** random 256-bit, stored only as SHA-256 hash, rotated on every refresh, grouped in a family; reuse of a revoked token revokes the whole family. Concurrent rotation guarded by Postgres `xmin` | Stolen/replayed tokens are detected; a DB leak doesn't leak usable tokens |
+| D18 | **Signing key** is an RSA PEM from configuration (user-secrets in dev, env var / K8s Secret in prod); `kid` = RFC 7638 thumbprint of the public key | Same mechanism in every environment; stable JWKS across restarts and replicas |
+| D19 | All NuGet packages pinned to the **10.x** line (.NET 11 packages don't target net10.0) | Stay on the LTS release from D1 |
 
 ---
 
@@ -81,7 +86,7 @@ An online store built as independently deployable microservices: users, product 
 /
 ├── DESIGN.md
 ├── CLAUDE.md
-├── ShopScale.sln
+├── ShopScale.slnx               # .NET 10 XML solution format
 ├── src/
 │   ├── AppHost/                 # .NET Aspire orchestration (dev only)
 │   ├── ServiceDefaults/         # shared OTel, health checks, Serilog setup
@@ -104,7 +109,7 @@ An online store built as independently deployable microservices: users, product 
 
 **Rule:** the `Contracts` project is the *only* shared code between services (plus `ServiceDefaults` for cross-cutting setup). No shared domain models, no shared database code.
 
-Internal layout of each service (single project vs. layered projects) is an **open question** (§14).
+Internal layout of each service: one project with folders (D15).
 
 ---
 
@@ -321,6 +326,6 @@ GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s
 ## 14. Open Questions
 
 - **Deployment target:** public VPS running k3s (leaning) vs. local Kubernetes + recorded demo. Decide at Phase 4 after measuring real RAM usage.
-- **Service internal structure:** single project per service with folders (Controllers/Domain/Data/Consumers) vs. layered projects (Api/Domain/Infrastructure). Decide at the start of Phase 1.
 - **Concurrent checkouts:** should a user be blocked from starting a second checkout while one is pending? Decide in Phase 2.
+- **Changing email in `PUT /users/me`:** not supported yet (only name/phone). Needs a uniqueness check and probably re-verification; it will publish `UserContactChanged` in Phase 2.
 - **Product display data in cart:** frontend fetches product details from Product, or Cart enriches responses? Decide in Phase 1.
