@@ -1,0 +1,1 @@
+Read DESIGN.md before any work; follow its Working Agreement.

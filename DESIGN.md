@@ -1,0 +1,326 @@
+# ShopScale — E-Commerce Microservices Platform: Design Document
+
+> **For Claude Code:** This is the source of truth for the project's architecture. Read it fully before planning. Work **one phase at a time** (see §13) and read the Working Agreement (§0) before doing anything.
+
+---
+
+## 0. Working Agreement (read first)
+
+This is a **portfolio project** for job interviews. The owner is a junior developer who is **new to C#/.NET** (comfortable with Python, TypeScript, Linux, Docker basics). The goal is that he can explain every part of the system in an interview.
+
+- **Explain, don't just do.** When introducing a .NET concept, library, or pattern for the first time (DI, EF Core migrations, MassTransit consumers, saga state machines, etc.), briefly explain what it is and why it's used here.
+- **Ask before deciding.** Anything not specified in this document is a design decision — present 2–3 options with trade-offs and a recommendation, then **wait for an answer**. Do not silently pick.
+- **Small steps.** Prefer small, reviewable increments that build and run. Don't scaffold all services at once.
+- **Don't deviate from decisions in §2** without raising it first and explaining why.
+- **Keep this document updated.** When a new decision is made, propose an edit to this file (add to §2 or §14).
+- Avoid commercial-licensed libraries: **no MediatR, no AutoMapper, MassTransit pinned to v8.x**.
+
+---
+
+## 1. Overview & Goals
+
+An online store built as independently deployable microservices: users, product catalog/inventory, cart, orders, payments, notifications — behind an API gateway, communicating via REST and RabbitMQ, containerized with Docker, deployed to Kubernetes (k3s).
+
+**Learning/portfolio goals the design must demonstrate:**
+- Database-per-service and how services share data without shared databases
+- Synchronous (REST) vs asynchronous (events/commands) communication
+- Distributed transactions via an **orchestrated saga** with compensating actions
+- Reliability: transactional outbox, idempotent consumers, retries, dead-letter queues
+- Eventual consistency via **local projections** (read-only copies of other services' data)
+- Observability: metrics, centralized logs, distributed tracing
+- CI/CD and container orchestration with autoscaling
+
+**Non-goals:** real payments (Stripe test mode only), multi-currency logic, product reviews/search engines, a polished frontend.
+
+---
+
+## 2. Decisions Log
+
+| # | Decision | Rationale |
+|---|---|---|
+| D1 | **C# / .NET 10 (LTS)** for all backend services | Adds a new language to resume; strong microservices ecosystem; common in Israeli enterprise |
+| D2 | **ASP.NET Core with Controllers** (not Minimal APIs) | Matches typical enterprise codebases |
+| D3 | **MassTransit v8.x** over RabbitMQ | Industry-common; built-in saga state machines and EF Core outbox. v9 is commercial — stay on v8 |
+| D4 | **Orchestrated saga** for checkout, owned by Order service; **plain events** for notifications | Flow lives in one place, easy to debug/explain; side effects don't need orchestration |
+| D5 | **Database per service** — Postgres (EF Core + Npgsql) for User, Product, Order, Payment, Notification; **Redis** for Cart | Service autonomy; Redis fits ephemeral cart data with TTL |
+| D6 | **Notification keeps a local contact projection** (`UserId → Email, Phone`) built from User events | Removes runtime dependency on User service; demonstrates projections/eventual consistency |
+| D7 | **Order keeps a local product price projection** built from Product events; no sync call to Product at checkout | Checkout works even if Product is down; demonstrates versioned event handling |
+| D8 | **Cart cleared only after order is confirmed**, and only the **ordered quantities are subtracted** | Failed payment doesn't lose the cart; items added during payment aren't wiped |
+| D9 | **YARP** as API gateway; **no Consul/Eureka** | Docker/K8s DNS already provides service discovery; gateway logic stays in C# |
+| D10 | **.NET Aspire** for local orchestration + hand-written **Dockerfiles and Docker Compose** | Aspire for dev experience and tracing dashboard; Dockerfiles/Compose because Docker skills are a project goal |
+| D11 | **Grafana stack** (Prometheus, Loki, Jaeger/Tempo) via **OpenTelemetry**; **Serilog** for structured logs. No ELK | Much lighter than Elasticsearch; one UI |
+| D12 | **GitHub Actions** → GHCR; **k3s** for production | K8s is more relevant than Swarm in the job market |
+| D13 | Money as **integer minor units (cents)** + ISO currency code | Avoids floating-point errors |
+| D14 | **Next.js** minimal storefront | Owner already knows it; backend is the focus |
+
+---
+
+## 3. Tech Stack
+
+| Concern | Technology |
+|---|---|
+| Runtime | .NET 10, ASP.NET Core (controllers) |
+| Data access | EF Core + Npgsql; StackExchange.Redis |
+| Messaging | RabbitMQ + MassTransit 8.x (saga state machines, EF Core outbox) |
+| Gateway | YARP |
+| Auth | ASP.NET Core Identity (User service), JWT (RS256) |
+| Payments | Stripe.net (test mode) |
+| Notifications | SendGrid (email), Twilio (SMS); Mailpit for local email |
+| Observability | OpenTelemetry .NET, Serilog, Prometheus, Grafana, Loki, Jaeger |
+| Testing | xUnit, `WebApplicationFactory`, Testcontainers for .NET, MassTransit test harness |
+| Local dev | .NET Aspire AppHost; Docker Compose |
+| CI/CD | GitHub Actions, GHCR |
+| Deployment | k3s (target environment: see §14) |
+| Frontend | Next.js |
+
+---
+
+## 4. Repository Structure (monorepo)
+
+```
+/
+├── DESIGN.md
+├── CLAUDE.md
+├── ShopScale.sln
+├── src/
+│   ├── AppHost/                 # .NET Aspire orchestration (dev only)
+│   ├── ServiceDefaults/         # shared OTel, health checks, Serilog setup
+│   ├── Contracts/               # message contracts ONLY (records, no logic)
+│   ├── Gateway/                 # YARP
+│   └── Services/
+│       ├── User/
+│       ├── Product/
+│       ├── Cart/
+│       ├── Order/
+│       ├── Payment/
+│       └── Notification/
+├── tests/                       # one test project per service
+├── web/                         # Next.js storefront
+├── deploy/
+│   ├── compose/                 # docker-compose.yml (+ infra: postgres, redis, rabbitmq, observability)
+│   └── k8s/                     # manifests or Helm/Kustomize
+└── .github/workflows/
+```
+
+**Rule:** the `Contracts` project is the *only* shared code between services (plus `ServiceDefaults` for cross-cutting setup). No shared domain models, no shared database code.
+
+Internal layout of each service (single project vs. layered projects) is an **open question** (§14).
+
+---
+
+## 5. Cross-Cutting Conventions
+
+- **Routing:** clients call the gateway at `/api/{service}/...`. Services never call each other through the gateway.
+- **IDs:** GUIDs.
+- **Money:** `long AmountCents` + `string Currency` (ISO 4217).
+- **Auth:** JWT signed with RS256 by User service. User exposes a JWKS endpoint; Gateway and services validate tokens with the public key. Claims: `sub` (UserId), `email`, `role` (`customer` | `admin`).
+- **Idempotency:** `POST /orders/checkout` requires an `Idempotency-Key` header. All message consumers must be idempotent (see §9).
+- **Errors:** RFC 7807 `ProblemDetails` responses.
+- **Health:** every service exposes `/health/live` and `/health/ready`.
+- **Config/secrets:** environment variables / user-secrets in dev; K8s Secrets in prod. Never commit secrets.
+
+---
+
+## 6. Services
+
+### 6.1 User Service — Postgres
+**Owns:** users, credentials, roles, contact info.
+```
+POST /auth/register          POST /auth/login → { accessToken, refreshToken }
+POST /auth/refresh           POST /auth/logout
+GET  /users/me               PUT  /users/me
+GET  /.well-known/jwks.json
+```
+**Publishes:** `UserRegistered`, `UserContactChanged`, `UserDeleted`
+**Consumes:** —
+
+### 6.2 Product Service — Postgres
+**Owns:** products, categories, inventory (`Available`, `Reserved` per product), stock reservations (keyed by OrderId).
+```
+GET  /products?category=&search=&page=     GET /products/{id}
+GET  /categories
+[admin] POST /products   PUT /products/{id}   DELETE /products/{id}
+[admin] PUT  /products/{id}/stock
+[admin] POST /admin/republish-catalog      # republishes all products (projection bootstrap)
+```
+**Publishes:** `ProductCreated`, `ProductPriceChanged`, `ProductDeleted` (each with a monotonically increasing `Version`)
+**Consumes (commands):** `ReserveStock`, `ReleaseStock`, `CommitStock`
+**Stock rules:**
+- `ReserveStock`: all-or-nothing. If every item is available → `Available -= qty`, `Reserved += qty`, save reservation, reply `StockReserved`; else reply `StockReservationFailed` with failing items. Duplicate for same OrderId → re-send the original reply, no change.
+- `ReleaseStock`: reverse an uncommitted reservation; no-op if none.
+- `CommitStock`: `Reserved -= qty`, mark reservation committed; no-op if already committed.
+
+### 6.3 Cart Service — Redis
+**Owns:** carts. Key `cart:{userId}` (hash of `productId → qty`), sliding TTL (e.g. 30 days).
+```
+GET    /cart                     POST   /cart/items { productId, qty }
+PATCH  /cart/items/{productId}   DELETE /cart/items/{productId}
+DELETE /cart
+GET    /internal/cart/{userId}   # internal, used by Order at checkout (not routed by gateway)
+```
+**Consumes (commands):** `ClearCart` — subtracts the given quantities; removes an item when qty ≤ 0 (D8).
+
+### 6.4 Order Service — Postgres
+**Owns:** orders, order lines (with price snapshot), checkout saga state, **product price projection**.
+```
+POST /orders/checkout   (Idempotency-Key header) → 202 { orderId, status: "Submitted" }
+GET  /orders            GET /orders/{id}
+POST /orders/{id}/cancel          # only allowed before payment succeeds
+[admin] PATCH /orders/{id}/status # Shipped, Delivered
+```
+**Checkout:** fetch cart from Cart service (internal endpoint), price each line from the local `ProductCatalog` projection (reject unknown/deleted products), snapshot lines into the order, start the saga.
+**Projection table `ProductCatalog`:** `ProductId, Name, PriceCents, Currency, Version, IsDeleted`. Apply an event only if `event.Version > stored.Version`.
+**Publishes:** `OrderConfirmed`, `OrderCancelled`, `OrderShipped`
+**Consumes:** `ProductCreated`, `ProductPriceChanged`, `ProductDeleted`, saga replies (§7)
+
+### 6.5 Payment Service — Postgres
+**Owns:** payment records (`OrderId, PaymentIntentId, ClientSecret, Status`), processed Stripe event IDs.
+```
+GET  /payments/order/{orderId}   → { clientSecret, status }   # 404 until created; frontend polls
+POST /payments/webhook           # Stripe only: signature-verified, no JWT, deduplicated by Stripe event id
+```
+**Consumes (commands):** `CreatePayment` (create Stripe PaymentIntent, Stripe idempotency key = OrderId), `CancelPayment` (cancel PaymentIntent), `RefundPayment`
+**Publishes (replies):** `PaymentSucceeded`, `PaymentFailed`
+
+### 6.6 Notification Service — Postgres
+**Owns:** `UserContacts` projection, `NotificationLog` (for idempotency).
+**No public API.**
+**Consumes:** `UserRegistered`, `UserContactChanged`, `UserDeleted` (maintain projection); `OrderConfirmed`, `OrderCancelled`, `OrderShipped` (send email/SMS).
+**Missing contact:** if an order event arrives before the user's contact row exists, throw → MassTransit delayed redelivery (e.g. 5s, 30s, 2min) → error queue.
+**Senders:** behind interfaces (`IEmailSender`, `ISmsSender`); SMTP→Mailpit in dev, SendGrid/Twilio in prod.
+
+### 6.7 Gateway — YARP
+Routes `/api/{service}/**` to services; validates JWT; rate-limits auth endpoints and checkout; does not route `/internal/**`; propagates trace context.
+
+---
+
+## 7. Checkout Saga (Order Service, MassTransit state machine)
+
+**Correlation ID:** `OrderId`. Saga state persisted in Order's Postgres via EF Core.
+
+**States:** `Submitted → ReservingStock → AwaitingPayment → Confirmed`, and `Cancelled` (final). `Confirmed` and `Cancelled` are final.
+
+| From | Trigger | Actions | To |
+|---|---|---|---|
+| (start) | checkout accepted | send `ReserveStock` | ReservingStock |
+| ReservingStock | `StockReserved` | send `CreatePayment`; schedule `PaymentTimeout` (15 min) | AwaitingPayment |
+| ReservingStock | `StockReservationFailed` | publish `OrderCancelled` (reason: out of stock) | Cancelled |
+| AwaitingPayment | `PaymentSucceeded` | unschedule timeout; send `CommitStock`; send `ClearCart` (ordered items); publish `OrderConfirmed` | Confirmed |
+| AwaitingPayment | `PaymentFailed` | unschedule timeout; send `ReleaseStock`; publish `OrderCancelled` | Cancelled |
+| AwaitingPayment | `PaymentTimeout` | send `CancelPayment`; send `ReleaseStock`; publish `OrderCancelled` | Cancelled |
+| AwaitingPayment | user cancel | same as timeout | Cancelled |
+| Cancelled | `PaymentSucceeded` (late) | send `RefundPayment` | Cancelled |
+
+**Frontend flow:** checkout → poll `GET /payments/order/{id}` for `clientSecret` → confirm card with Stripe.js → poll `GET /orders/{id}` until `Confirmed` or `Cancelled`. Show the order's snapshotted total before the card step.
+
+---
+
+## 8. Message Contracts (`src/Contracts`)
+
+All messages are C# `record`s. Every message includes `MessageId` metadata via MassTransit. Field names below are required.
+
+**Commands**
+| Message | Sent by → to | Fields |
+|---|---|---|
+| `ReserveStock` | Order → Product | OrderId, Items[ProductId, Qty] |
+| `ReleaseStock` | Order → Product | OrderId |
+| `CommitStock` | Order → Product | OrderId |
+| `CreatePayment` | Order → Payment | OrderId, UserId, AmountCents, Currency |
+| `CancelPayment` | Order → Payment | OrderId |
+| `RefundPayment` | Order → Payment | OrderId |
+| `ClearCart` | Order → Cart | UserId, Items[ProductId, Qty] |
+
+**Replies**
+| Message | From | Fields |
+|---|---|---|
+| `StockReserved` | Product | OrderId |
+| `StockReservationFailed` | Product | OrderId, Reason, FailedItems[ProductId, Requested, Available] |
+| `PaymentSucceeded` | Payment | OrderId, PaymentId |
+| `PaymentFailed` | Payment | OrderId, Reason |
+
+**Events**
+| Message | Publisher | Fields |
+|---|---|---|
+| `UserRegistered` | User | UserId, Email, Phone?, Name |
+| `UserContactChanged` | User | UserId, Email, Phone? |
+| `UserDeleted` | User | UserId |
+| `ProductCreated` | Product | ProductId, Name, PriceCents, Currency, Version |
+| `ProductPriceChanged` | Product | ProductId, PriceCents, Currency, Version |
+| `ProductDeleted` | Product | ProductId, Version |
+| `OrderConfirmed` | Order | OrderId, UserId, TotalCents, Currency, Items[ProductId, Name, Qty, UnitPriceCents] |
+| `OrderCancelled` | Order | OrderId, UserId, Reason |
+| `OrderShipped` | Order | OrderId, UserId |
+
+**Contract rule:** only additive changes (new optional fields). Breaking changes require a new message type.
+
+---
+
+## 9. Reliability Rules
+
+1. **Transactional outbox** (MassTransit EF Core outbox) in every Postgres-backed service that publishes or sends: DB changes and outgoing messages commit atomically. Inbox/deduplication enabled for consumers.
+2. **Idempotent consumers:** delivery is at-least-once. Every consumer must produce the same result when a message is delivered twice (keyed by OrderId, UserId+Version, Stripe event id, or MessageId).
+3. **Retries:** immediate retries for transient errors, then delayed redelivery, then the `_error` queue. No infinite retries.
+4. **Versioned projections:** ignore events whose `Version` is ≤ the stored version.
+5. **Timeouts:** every saga wait state that depends on an external actor has a scheduled timeout.
+6. **No synchronous call chains:** the only service-to-service HTTP call is Order → Cart at checkout.
+
+---
+
+## 10. Security
+
+- Passwords hashed via ASP.NET Core Identity; short-lived access tokens (~15 min) + rotating refresh tokens.
+- Admin endpoints require `role=admin`.
+- Stripe webhook verified with the signing secret.
+- Rate limiting at the gateway on `/auth/*` and `/orders/checkout`.
+- Grafana, RabbitMQ management UI, and Aspire dashboard are never publicly exposed without authentication.
+
+---
+
+## 11. Observability
+
+- `ServiceDefaults` wires up OpenTelemetry (traces, metrics) and Serilog (JSON logs) for every service.
+- Trace context propagates through HTTP **and** RabbitMQ, so one checkout appears as a single trace across services.
+- Every log line includes `TraceId` and, where relevant, `OrderId`/`UserId`.
+- Dashboards: request rate/latency/errors per service, queue depth, saga state counts, failed-message count.
+
+---
+
+## 12. Testing Strategy
+
+- **Unit:** domain logic (stock rules, price projection versioning, cart subtraction).
+- **Integration:** each service against real Postgres/Redis/RabbitMQ via Testcontainers; API tests via `WebApplicationFactory`.
+- **Saga:** MassTransit test harness covering every row of the table in §7, including duplicate and late messages.
+- **End-to-end (later):** a scripted checkout against the Compose environment using Stripe test cards.
+- CI runs unit and integration tests for changed services on every PR.
+
+---
+
+## 13. Phases
+
+Each phase ends with something runnable and demoable. **Plan and implement one phase at a time.**
+
+### Phase 1 — Core (sync only)
+Solution skeleton, ServiceDefaults, Aspire AppHost, Docker Compose with Postgres/Redis, Gateway, User (register/login/JWT/JWKS), Product (catalog CRUD + stock, no messaging yet), Cart, Order (order creation without saga, status `Submitted`).
+**Start with the User service alone** as a plain ASP.NET Core API to learn C#/.NET basics before anything distributed.
+**Done when:** a user can register, log in, browse products, build a cart, and create an order through the gateway, all running via `docker compose up`.
+
+### Phase 2 — Async & Saga
+RabbitMQ + MassTransit (with outbox) in all services; Contracts project; product price projection in Order; checkout saga; Payment service with Stripe test mode + webhook; Notification service with contact projection and Mailpit.
+**Done when:** a full checkout with a Stripe test card results in a confirmed order, committed stock, a partially cleared cart, and an email in Mailpit — and a declined card or timeout correctly releases stock and cancels the order.
+
+### Phase 3 — Observability
+Prometheus, Grafana, Loki, Jaeger in Compose; dashboards; end-to-end tracing across HTTP and messaging.
+**Done when:** one checkout is visible as a single trace across all involved services, and logs are searchable by OrderId in Grafana.
+
+### Phase 4 — CI/CD & Production
+GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s manifests; deploy to k3s; HorizontalPodAutoscaler on at least one service; minimal Next.js storefront; README with architecture diagram and demo video.
+**Done when:** a push to `main` deploys automatically, and autoscaling can be demonstrated under load.
+
+---
+
+## 14. Open Questions
+
+- **Deployment target:** public VPS running k3s (leaning) vs. local Kubernetes + recorded demo. Decide at Phase 4 after measuring real RAM usage.
+- **Service internal structure:** single project per service with folders (Controllers/Domain/Data/Consumers) vs. layered projects (Api/Domain/Infrastructure). Decide at the start of Phase 1.
+- **Concurrent checkouts:** should a user be blocked from starting a second checkout while one is pending? Decide in Phase 2.
+- **Product display data in cart:** frontend fetches product details from Product, or Cart enriches responses? Decide in Phase 1.
