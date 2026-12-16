@@ -1,14 +1,18 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
+using OpenTelemetry.Trace;
 using ShopScale.User.Api.Auth;
 using ShopScale.User.Api.Data;
 using ShopScale.User.Api.Domain;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Shared setup from src/ServiceDefaults: Serilog, OpenTelemetry, health checks, HttpClient defaults.
+builder.AddServiceDefaults();
 
 // ---------- Services (dependency injection registrations) ----------
 
@@ -20,6 +24,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 // EF Core + Postgres. AddDbContext registers UserDbContext as "scoped": one instance per HTTP request.
 builder.Services.AddDbContext<UserDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("UserDb")));
+// Show every SQL command as a span inside the request's trace.
+builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
 
 // ASP.NET Core Identity, "core" flavour: user/role management, password hashing, lockout.
 // No cookies, no built-in endpoints; we issue our own JWTs.
@@ -62,13 +68,14 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
     });
 builder.Services.AddAuthorization();
 
-// /health/ready checks the database; /health/live only checks that the process answers.
-builder.Services.AddHealthChecks().AddDbContextCheck<UserDbContext>(tags: ["ready"]);
+// Adds the database to /health/ready (ServiceDefaults maps the endpoints).
+builder.Services.AddHealthChecks().AddDbContextCheck<UserDbContext>("database");
 
 // ---------- HTTP pipeline (middleware, runs in this order for each request) ----------
 
 var app = builder.Build();
 
+app.UseServiceDefaults();   // request logging + /health/live and /health/ready
 app.UseExceptionHandler();  // unhandled exceptions -> 500 ProblemDetails
 app.UseStatusCodePages();   // empty 4xx/5xx responses (e.g. 401 from JwtBearer) -> ProblemDetails
 
@@ -82,8 +89,6 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
 
 app.Run();
 

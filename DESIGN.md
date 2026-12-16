@@ -56,7 +56,10 @@ An online store built as independently deployable microservices: users, product 
 | D16 | User service uses **`AddIdentityCore<AppUser>`** + EF stores (users, roles, password hashing, lockout) and issues its **own RS256 JWTs**; no `MapIdentityApi` | Built-in Identity endpoints issue opaque tokens, which conflicts with RS256 + JWKS (§5) |
 | D17 | **Refresh tokens:** random 256-bit, stored only as SHA-256 hash, rotated on every refresh, grouped in a family; reuse of a revoked token revokes the whole family. Concurrent rotation guarded by Postgres `xmin` | Stolen/replayed tokens are detected; a DB leak doesn't leak usable tokens |
 | D18 | **Signing key** is an RSA PEM from configuration (user-secrets in dev, env var / K8s Secret in prod); `kid` = RFC 7638 thumbprint of the public key | Same mechanism in every environment; stable JWKS across restarts and replicas |
-| D19 | All NuGet packages pinned to the **10.x** line (.NET 11 packages don't target net10.0) | Stay on the LTS release from D1 |
+| D19 | All NuGet packages pinned to the **10.x** line (.NET 11 packages don't target net10.0) | Stay on the LTS release from D1. Also applies to libraries that follow .NET's versioning (e.g. Serilog.AspNetCore 11 pulls in Microsoft.Extensions 11) |
+| D20 | **Serilog is the only logging pipeline**: console (readable text in Development, compact JSON elsewhere) + OTLP via `Serilog.Sinks.OpenTelemetry`. Traces and metrics use the OpenTelemetry SDK. All of it lives in `ServiceDefaults` | One place to configure logs; logs carry TraceId so they link to traces |
+| D21 | **Aspire 17.x AppHost owns dev infrastructure**: its own Postgres (persistent container + data volume + pgAdmin), one database per service; secrets (JWT key) are AppHost secret parameters in its user-secrets | One command starts everything; Compose remains the separate hand-written path (D10) |
+| D22 | `/health/live` and `/health/ready` are mapped **in every environment** (K8s probes need them); they return only Healthy/Unhealthy | The Aspire template maps them in Development only |
 
 ---
 
