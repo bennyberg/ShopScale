@@ -1,0 +1,30 @@
+# Manual requests for the Order service. Log in at POST http://localhost:5090/auth/login and
+# fill a cart first (see Cart.Api.http).
+@base = http://localhost:5120
+@token = paste-access-token
+@adminToken = paste-admin-access-token
+@orderId = 00000000-0000-0000-0000-000000000000
+
+### Checkout: use a new Idempotency-Key per attempt; resending the same key returns the same order
+POST {{base}}/orders/checkout
+Authorization: Bearer {{token}}
+Idempotency-Key: 3f2b1c9e-0000-4000-8000-000000000001
+
+### My orders, newest first
+GET {{base}}/orders?page=1&pageSize=10
+Authorization: Bearer {{token}}
+
+### One order
+GET {{base}}/orders/{{orderId}}
+Authorization: Bearer {{token}}
+
+### Cancel (allowed until payment succeeds)
+POST {{base}}/orders/{{orderId}}/cancel
+Authorization: Bearer {{token}}
+
+### [admin] Ship or deliver (only from Confirmed / Shipped; Confirmed is reached in Phase 2)
+PATCH {{base}}/orders/{{orderId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "status": "Shipped" }
