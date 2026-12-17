@@ -4,7 +4,7 @@ An e-commerce platform built as .NET 10 microservices: a portfolio project.
 Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 **Status:** Phase 1 in progress. Done: User service (register, login, RS256 JWT + JWKS, refresh tokens),
-Product service (catalog, categories, stock, admin endpoints), shared ServiceDefaults, Aspire AppHost.
+Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), shared ServiceDefaults, Aspire AppHost.
 
 ## Prerequisites
 
@@ -21,6 +21,7 @@ dotnet user-secrets --project src/AppHost set "Parameters:jwt-private-key" \
   "$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)"
 dotnet user-secrets --project src/AppHost set "Parameters:admin-email" "admin@shopscale.local"
 dotnet user-secrets --project src/AppHost set "Parameters:admin-password" "<a strong password>"
+dotnet user-secrets --project src/AppHost set "Parameters:internal-api-key" "$(openssl rand -hex 32)"
 ```
 
 Start:
@@ -35,6 +36,7 @@ The console prints a dashboard link (logs, traces, metrics, pgAdmin).
 |---|---|---|
 | User | http://localhost:5090 | [User.Api.http](src/Services/User/User.Api/User.Api.http) |
 | Product | http://localhost:5100 | [Product.Api.http](src/Services/Product/Product.Api/Product.Api.http) |
+| Cart | http://localhost:5110 | [Cart.Api.http](src/Services/Cart/Cart.Api/Cart.Api.http) |
 
 In Development, Product starts with a sample catalog. Admin endpoints need an access token from
 logging in as the admin account configured above.

@@ -1,0 +1,34 @@
+# Manual requests for the Cart service. Get a token by logging in at POST http://localhost:5090/auth/login,
+# and product ids from GET http://localhost:5100/products.
+@base = http://localhost:5110
+@token = paste-access-token
+@productId = 00000000-0000-0000-0000-000000000000
+
+### My cart
+GET {{base}}/cart
+Authorization: Bearer {{token}}
+
+### Add a product (adds to the quantity if it's already in the cart)
+POST {{base}}/cart/items
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "productId": "{{productId}}", "qty": 1 }
+
+### Set the exact quantity
+PATCH {{base}}/cart/items/{{productId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "qty": 3 }
+
+### Remove a product
+DELETE {{base}}/cart/items/{{productId}}
+Authorization: Bearer {{token}}
+
+### Empty the cart
+DELETE {{base}}/cart
+Authorization: Bearer {{token}}
+
+### Names and prices for the cart's products (Product service batch lookup)
+GET http://localhost:5100/products?ids={{productId}}
