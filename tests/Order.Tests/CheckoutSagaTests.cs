@@ -3,7 +3,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using MassTransit.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using ShopScale.Contracts.Cart;
 using ShopScale.Contracts.Orders;
+using ShopScale.Contracts.Payments;
 using ShopScale.Contracts.Stock;
 using ShopScale.OrderService.Checkout;
 using ShopScale.OrderService.Checkout.Saga;
@@ -72,6 +74,7 @@ public class CheckoutSagaTests(OrderApiFactory factory) : IClassFixture<OrderApi
         var order = await factory.WaitForStatusAsync(orderId, OrderStatus.Cancelled);
         Assert.Equal("Cancelled by customer", order.CancelReason);
         await SentAsync<ReleaseStock>(orderId);
+        await SentAsync<CancelPayment>(orderId);
         await PublishedAsync<OrderCancelled>(orderId);
     }
 
@@ -108,7 +111,103 @@ public class CheckoutSagaTests(OrderApiFactory factory) : IClassFixture<OrderApi
         Assert.Equal(OrderStatus.AwaitingPayment, (await factory.WaitForStatusAsync(orderId, OrderStatus.AwaitingPayment)).Status);
     }
 
+    // ---------- payment (2c) ----------
+
+    [Fact]
+    public async Task Reserved_stock_asks_payment_for_the_order_total()
+    {
+        var (client, _, userId) = NewCustomer();
+        var orderId = await AwaitingPaymentAsync(client);
+
+        var create = await SentAsync<CreatePayment>(orderId);
+
+        Assert.Equal((userId, 2 * 1250L, "USD"), (create.UserId, create.AmountCents, create.Currency));
+    }
+
+    [Fact]
+    public async Task Successful_payment_confirms_commits_stock_clears_the_cart_and_announces_it()
+    {
+        var (client, mug, userId) = NewCustomer();
+        var orderId = await AwaitingPaymentAsync(client);
+
+        await Harness.Bus.Publish(new PaymentSucceeded(orderId, "pi_test"));
+
+        await factory.WaitForStatusAsync(orderId, OrderStatus.Confirmed);
+        await SentAsync<CommitStock>(orderId);
+        var clear = await SentAsync<ClearCart>(orderId);
+        Assert.Equal(userId, clear.UserId);
+        Assert.Equal([new CartItem(mug, 2)], clear.Items);
+        var confirmed = await PublishedAsync<OrderConfirmed>(orderId);
+        Assert.Equal((2500L, "Mug", 2), (confirmed.TotalCents, confirmed.Items.Single().Name, confirmed.Items.Single().Qty));
+    }
+
+    [Fact]
+    public async Task Failed_payment_cancels_releases_stock_and_closes_the_payment()
+    {
+        var (client, _, _) = NewCustomer();
+        var orderId = await AwaitingPaymentAsync(client);
+
+        await Harness.Bus.Publish(new PaymentFailed(orderId, "Your card was declined."));
+
+        var order = await factory.WaitForStatusAsync(orderId, OrderStatus.Cancelled);
+        Assert.Equal("Payment failed: Your card was declined.", order.CancelReason);
+        await SentAsync<ReleaseStock>(orderId);
+        await SentAsync<CancelPayment>(orderId); // D56: the card can't be retried on this intent
+    }
+
+    [Fact]
+    public async Task Payment_that_succeeds_after_a_cancel_is_refunded()
+    {
+        var (client, _, _) = NewCustomer();
+        var orderId = await AwaitingPaymentAsync(client);
+        await client.PostAsync($"/orders/{orderId}/cancel", null);
+        await factory.WaitForStatusAsync(orderId, OrderStatus.Cancelled);
+
+        await Harness.Bus.Publish(new PaymentSucceeded(orderId, "pi_late"));
+
+        await SentAsync<RefundPayment>(orderId);
+        Assert.Equal(OrderStatus.Cancelled, (await factory.WaitForStatusAsync(orderId, OrderStatus.Cancelled)).Status);
+    }
+
+    [Fact]
+    public async Task Confirmed_order_ignores_repeated_and_late_payment_replies()
+    {
+        var (client, _, _) = NewCustomer();
+        var orderId = await AwaitingPaymentAsync(client);
+        await Harness.Bus.Publish(new PaymentSucceeded(orderId, "pi_test"));
+        await factory.WaitForStatusAsync(orderId, OrderStatus.Confirmed);
+
+        await Harness.Bus.Publish(new PaymentSucceeded(orderId, "pi_test"));
+        await Harness.Bus.Publish(new PaymentFailed(orderId, "late decline"));
+
+        await Harness.ConsumedAsync<PaymentFailed>(m => m.OrderId == orderId);
+        await Task.Delay(500);
+        Assert.Equal(OrderStatus.Confirmed, (await factory.WaitForStatusAsync(orderId, OrderStatus.Confirmed)).Status);
+        Assert.Equal(1, Harness.ConsumedCount<ClearCart>(m => m.OrderId == orderId)); // cart cleared once
+    }
+
+    [Fact]
+    public async Task Confirmed_order_cannot_be_cancelled()
+    {
+        var (client, _, _) = NewCustomer();
+        var orderId = await AwaitingPaymentAsync(client);
+        await Harness.Bus.Publish(new PaymentSucceeded(orderId, "pi_test"));
+        await factory.WaitForStatusAsync(orderId, OrderStatus.Confirmed);
+
+        var response = await client.PostAsync($"/orders/{orderId}/cancel", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
     // ---------- helpers ----------
+
+    private async Task<Guid> AwaitingPaymentAsync(HttpClient client)
+    {
+        var orderId = await ReservingAsync(client);
+        await Harness.Bus.Publish(new StockReserved(orderId));
+        await factory.WaitForStatusAsync(orderId, OrderStatus.AwaitingPayment);
+        return orderId;
+    }
 
     private (HttpClient Client, Guid Mug, Guid UserId) NewCustomer()
     {
@@ -148,7 +247,13 @@ public class CheckoutSagaTests(OrderApiFactory factory) : IClassFixture<OrderApi
     {
         ReserveStock m => m.OrderId,
         ReleaseStock m => m.OrderId,
+        CommitStock m => m.OrderId,
+        CreatePayment m => m.OrderId,
+        CancelPayment m => m.OrderId,
+        RefundPayment m => m.OrderId,
+        ClearCart m => m.OrderId,
         OrderCancelled m => m.OrderId,
+        OrderConfirmed m => m.OrderId,
         _ => Guid.Empty,
     };
 }
@@ -180,5 +285,6 @@ public class PaymentTimeoutTests(ShortPaymentTimeoutFactory factory) : IClassFix
         var order = await factory.WaitForStatusAsync(orderId, OrderStatus.Cancelled, seconds: 20);
         Assert.Equal(CheckoutStateMachine.PaymentTimeoutReason, order.CancelReason);
         await CheckoutSagaTests.ReceivedAsync<ReleaseStock>(harness, orderId);
+        await CheckoutSagaTests.ReceivedAsync<CancelPayment>(harness, orderId);
     }
 }

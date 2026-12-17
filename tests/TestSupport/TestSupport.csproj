@@ -8,6 +8,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
     <PackageReference Include="MassTransit" Version="8.5.13" />
+    <PackageReference Include="MassTransit.EntityFrameworkCore" Version="8.5.13" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 

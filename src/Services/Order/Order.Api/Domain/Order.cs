@@ -59,6 +59,8 @@ public class Order
 
     public bool TryAwaitPayment(DateTimeOffset now) => TryMove(OrderStatus.ReservingStock, OrderStatus.AwaitingPayment, now);
 
+    public bool TryConfirm(DateTimeOffset now) => TryMove(OrderStatus.AwaitingPayment, OrderStatus.Confirmed, now);
+
     private bool TryMove(OrderStatus from, OrderStatus to, DateTimeOffset now)
     {
         if (Status != from)

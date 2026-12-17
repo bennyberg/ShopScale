@@ -18,6 +18,7 @@ public class RoutingTests(GatewayFactory factory) : IClassFixture<GatewayFactory
     [InlineData("POST", "/api/cart/items", "cart", "/cart/items")]
     [InlineData("POST", "/api/orders/checkout", "order", "/orders/checkout")]
     [InlineData("GET", "/api/orders/abc", "order", "/orders/abc")]
+    [InlineData("GET", "/api/payments/order/abc", "payment", "/payments/order/abc")]
     public async Task Routes_strip_api_and_reach_the_right_service(string method, string path, string service, string backendPath)
     {
         var response = await SendAsync(method, path, token: factory.Jwt.CreateToken("customer"));
@@ -73,6 +74,8 @@ public class RoutingTests(GatewayFactory factory) : IClassFixture<GatewayFactory
     [InlineData("/api/cart")]
     [InlineData("/api/orders")]
     [InlineData("/api/orders/checkout")]
+    [InlineData("/api/payments/order/abc")]
+    [InlineData("/api/payments/webhook")] // GET: only POST is public
     public async Task Protected_routes_need_a_token_and_the_backend_is_never_called(string path)
     {
         var backendsBefore = TotalBackendRequests();
@@ -81,6 +84,23 @@ public class RoutingTests(GatewayFactory factory) : IClassFixture<GatewayFactory
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal(backendsBefore, TotalBackendRequests());
+    }
+
+    [Fact]
+    public async Task Stripe_webhook_is_forwarded_without_a_token()
+    {
+        // Payment checks the Stripe-Signature itself (D54); the gateway just passes it through.
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/payments/webhook")
+        {
+            Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("Stripe-Signature", "t=1,v1=abc");
+
+        var response = await factory.CreateClient().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var echo = await response.Content.ReadFromJsonAsync<EchoResponse>();
+        Assert.Equal(("payment", "POST", "/payments/webhook"), (echo!.Service, echo.Method, echo.Path));
     }
 
     [Theory]

@@ -1,5 +1,7 @@
 using MassTransit;
 using MassTransit.Testing;
+using MassTransit.EntityFrameworkCoreIntegration;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ShopScale.Testing;
@@ -53,5 +55,28 @@ public static class MessagingTestHarness
                 throw new TimeoutException($"No matching {typeof(T).Name} within {seconds} s.");
             await Task.Delay(50);
         }
+    }
+
+    /// <summary>
+    /// Sends a command to a queue and waits until the consumer's transaction has committed: the
+    /// inbox row is marked consumed in that same transaction, so once it shows, the changes do too.
+    /// </summary>
+    public static async Task SendAndWaitAsync<TDbContext>(this IServiceProvider services, Uri address, object message, int seconds = 15)
+        where TDbContext : DbContext
+    {
+        var messageId = NewId.NextGuid();
+        var endpoint = await services.GetRequiredService<ITestHarness>().Bus.GetSendEndpoint(address);
+        await endpoint.Send(message, ctx => ctx.MessageId = messageId);
+
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            using var scope = services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<TDbContext>();
+            if (await db.Set<InboxState>().AnyAsync(i => i.MessageId == messageId && i.Consumed != null))
+                return;
+            await Task.Delay(25);
+        }
+        throw new TimeoutException($"{message.GetType().Name} was not handled within {seconds} s.");
     }
 }

@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using MassTransit;
+using ShopScale.Contracts.Cart;
+using ShopScale.Contracts.Payments;
 using ShopScale.Contracts.Stock;
 using Microsoft.EntityFrameworkCore;
 using ShopScale.OrderService.Checkout;
@@ -46,6 +48,8 @@ public class OrderApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             {
                 // Stand-ins that receive what Order sends to Product and what it publishes.
                 bus.AddConsumer<FakeStockService>().Endpoint(e => e.Name = StockQueue.Name);
+                bus.AddConsumer<FakePaymentService>().Endpoint(e => e.Name = PaymentQueue.Name);
+                bus.AddConsumer<FakeCartService>().Endpoint(e => e.Name = CartQueue.Name);
                 bus.AddConsumer<OrderEventsListener>();
             });
             // Registered last, so it wins over the typed HttpClient from Program.cs.

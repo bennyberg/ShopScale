@@ -28,7 +28,12 @@ public class CartApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Internal:ApiKey", InternalApiKey);
         builder.UseSetting("Cart:MaxLines", MaxLines.ToString());
         builder.UseSetting("Cart:MaxQuantityPerLine", MaxQuantityPerLine.ToString());
-        builder.ConfigureTestServices(Jwt.ConfigureJwtBearer);
+        builder.UseSetting("ConnectionStrings:RabbitMq", "amqp://unused:unused@localhost:5672");
+        builder.ConfigureTestServices(services =>
+        {
+            Jwt.ConfigureJwtBearer(services);
+            services.AddShopScaleTestHarness(); // RabbitMQ replaced by the in-memory harness
+        });
     }
 
     public new async Task DisposeAsync()

@@ -25,6 +25,10 @@ public class CartStore(IConnectionMultiplexer redis, IOptions<CartOptions> optio
     private long TtlSeconds => (long)TimeSpan.FromDays(_options.TtlDays).TotalSeconds;
 
     private static RedisKey Key(Guid userId) => $"cart:{userId}";
+    private static RedisKey ClearedMarkerKey(Guid orderId) => $"cart-cleared:{orderId}";
+
+    /// <summary>How long a "cart already cleared for this order" marker is kept (D55).</summary>
+    public static readonly TimeSpan ClearedMarkerTtl = TimeSpan.FromDays(7);
 
     // KEYS[1]=cart key  ARGV: 1=productId 2=qty to add 3=max lines 4=max qty per line 5=ttl seconds
     // Returns the new quantity, -1 if the cart is full, -2 if the line would exceed the limit.
@@ -50,6 +54,24 @@ public class CartStore(IConnectionMultiplexer redis, IOptions<CartOptions> optio
         end
         redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
         redis.call('EXPIRE', KEYS[1], ARGV[3])
+        return 1
+        """;
+
+    // KEYS[1]=cart key  KEYS[2]=marker key  ARGV: 1=marker ttl seconds, then productId, qty pairs.
+    // Subtracts each quantity and drops lines that reach 0 (D8). The marker makes a repeat a no-op
+    // (D55); it's written in the same script, so "subtract" and "remember" happen together.
+    // Returns 1 if applied, 0 if this order was already applied.
+    private const string ClearOrderedScript = """
+        if redis.call('EXISTS', KEYS[2]) == 1 then
+          return 0
+        end
+        for i = 2, #ARGV, 2 do
+          local left = redis.call('HINCRBY', KEYS[1], ARGV[i], -tonumber(ARGV[i + 1]))
+          if left <= 0 then
+            redis.call('HDEL', KEYS[1], ARGV[i])
+          end
+        end
+        redis.call('SET', KEYS[2], '1', 'EX', ARGV[1])
         return 1
         """;
 
@@ -92,4 +114,17 @@ public class CartStore(IConnectionMultiplexer redis, IOptions<CartOptions> optio
     public Task RemoveAsync(Guid userId, Guid productId) => Db.HashDeleteAsync(Key(userId), productId.ToString());
 
     public Task ClearAsync(Guid userId) => Db.KeyDeleteAsync(Key(userId));
+
+    /// <summary>Takes an order's items out of the cart, once per order. False if already done.</summary>
+    public async Task<bool> RemoveOrderedItemsAsync(Guid orderId, Guid userId, IEnumerable<CartLine> items)
+    {
+        var args = new List<RedisValue> { (long)ClearedMarkerTtl.TotalSeconds };
+        foreach (var item in items)
+        {
+            args.Add(item.ProductId.ToString());
+            args.Add(item.Qty);
+        }
+        var result = (long)await Db.ScriptEvaluateAsync(ClearOrderedScript, [Key(userId), ClearedMarkerKey(orderId)], [.. args]);
+        return result == 1;
+    }
 }

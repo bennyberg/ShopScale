@@ -63,6 +63,22 @@ public static class MessagingExtensions
         });
     }
 
+    /// <summary>
+    /// Messaging for a service without a relational database (Cart): no outbox or inbox, so its
+    /// consumers must make repeated messages harmless themselves (D55), and it shouldn't publish
+    /// as part of a data change.
+    /// </summary>
+    public static TBuilder AddMessaging<TBuilder>(
+        this TBuilder builder, string serviceName, Action<IBusRegistrationConfigurator>? configure = null)
+        where TBuilder : IHostApplicationBuilder
+    {
+        return builder.AddMessagingCore(serviceName, bus =>
+        {
+            bus.AddConfigureEndpointsCallback((_, _, endpoint) => endpoint.UseMessageRetry(r => r.Immediate(3)));
+            configure?.Invoke(bus);
+        });
+    }
+
     private static TBuilder AddMessagingCore<TBuilder>(
         this TBuilder builder, string serviceName, Action<IBusRegistrationConfigurator> configure)
         where TBuilder : IHostApplicationBuilder
