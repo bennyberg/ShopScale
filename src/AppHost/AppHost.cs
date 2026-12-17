@@ -16,6 +16,7 @@ var postgres = builder.AddPostgres("postgres")
     .WithLifetime(ContainerLifetime.Persistent); // keep the container running between AppHost runs
 
 var userDb = postgres.AddDatabase("UserDb", databaseName: "shopscale_user");
+var productDb = postgres.AddDatabase("ProductDb", databaseName: "shopscale_product");
 
 // ---------- Secrets ----------
 
@@ -23,12 +24,27 @@ var userDb = postgres.AddDatabase("UserDb", databaseName: "shopscale_user");
 //   dotnet user-secrets --project src/AppHost set "Parameters:jwt-private-key" "$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)"
 var jwtPrivateKey = builder.AddParameter("jwt-private-key", secret: true);
 
+// The admin account the User service creates at startup (D29). Set once with:
+//   dotnet user-secrets --project src/AppHost set "Parameters:admin-email" "admin@shopscale.local"
+//   dotnet user-secrets --project src/AppHost set "Parameters:admin-password" "<a strong password>"
+var adminEmail = builder.AddParameter("admin-email");
+var adminPassword = builder.AddParameter("admin-password", secret: true);
+
 // ---------- Services ----------
 
-builder.AddDotnetProject("user", "../Services/User/User.Api/User.Api.csproj")
+var user = builder.AddDotnetProject("user", "../Services/User/User.Api/User.Api.csproj")
     .WithReference(userDb)              // injects ConnectionStrings__UserDb
     .WaitFor(userDb)                    // don't start until the database accepts connections
     .WithEnvironment("Jwt__PrivateKeyPem", jwtPrivateKey)
+    .WithEnvironment("Admin__Email", adminEmail)
+    .WithEnvironment("Admin__Password", adminPassword)
+    .WithHttpHealthCheck("/health/ready");
+
+builder.AddDotnetProject("product", "../Services/Product/Product.Api/Product.Api.csproj")
+    .WithReference(productDb)
+    .WaitFor(productDb)
+    .WaitFor(user)                      // needs User's signing keys to validate tokens
+    .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithHttpHealthCheck("/health/ready");
 
 builder.Build().Run();

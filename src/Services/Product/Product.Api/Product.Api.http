@@ -1,0 +1,45 @@
+# Manual requests for the Product service. Admin requests need a token from the User service:
+# log in with the admin account (see README) at POST http://localhost:5090/auth/login.
+@base = http://localhost:5100
+@adminToken = paste-admin-access-token
+
+### Browse the catalog (all query parameters are optional)
+GET {{base}}/products?category=books&search=code&page=1&pageSize=20
+
+### One product
+GET {{base}}/products/00000000-0000-0000-0000-000000000000
+
+### Categories
+GET {{base}}/categories
+
+### [admin] Create a category
+POST {{base}}/categories
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Garden", "slug": "garden" }
+
+### [admin] Create a product (categoryIds from GET /categories)
+POST {{base}}/products
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Garden Hose", "description": "15 m", "priceCents": 2999, "currency": "USD", "categoryIds": [], "initialStock": 25 }
+
+### [admin] Update a product
+PUT {{base}}/products/00000000-0000-0000-0000-000000000000
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Garden Hose", "description": "20 m", "priceCents": 3499, "currency": "USD", "categoryIds": [] }
+
+### [admin] Set stock
+PUT {{base}}/products/00000000-0000-0000-0000-000000000000/stock
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "available": 100 }
+
+### [admin] Soft-delete a product
+DELETE {{base}}/products/00000000-0000-0000-0000-000000000000
+Authorization: Bearer {{adminToken}}

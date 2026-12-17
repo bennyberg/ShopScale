@@ -60,6 +60,13 @@ An online store built as independently deployable microservices: users, product 
 | D20 | **Serilog is the only logging pipeline**: console (readable text in Development, compact JSON elsewhere) + OTLP via `Serilog.Sinks.OpenTelemetry`. Traces and metrics use the OpenTelemetry SDK. All of it lives in `ServiceDefaults` | One place to configure logs; logs carry TraceId so they link to traces |
 | D21 | **Aspire 17.x AppHost owns dev infrastructure**: its own Postgres (persistent container + data volume + pgAdmin), one database per service; secrets (JWT key) are AppHost secret parameters in its user-secrets | One command starts everything; Compose remains the separate hand-written path (D10) |
 | D22 | `/health/live` and `/health/ready` are mapped **in every environment** (K8s probes need them); they return only Healthy/Unhealthy | The Aspire template maps them in Development only |
+| D23 | Services validate JWTs via **`Auth:Authority` = User service URL**: User serves a minimal `/.well-known/openid-configuration` pointing to its JWKS; a shared `AddJwtAuthentication()` in ServiceDefaults (+ `admin` policy) | Keys are fetched and cached automatically and re-fetched on key rotation; one line per service |
+| D24 | Products are **soft-deleted** (`IsDeleted`); every change increments `Version` | Old orders and the Phase 2 `ProductDeleted` event still refer to an existing row |
+| D25 | **Many-to-many categories** (`ProductCategories` join table), managed through admin `POST/DELETE /categories`; products reference existing category ids | Flexible catalog; no accidental categories from typos |
+| D26 | Catalog search = Postgres **`ILIKE`** substring match on name; **offset paging** (`page`, `pageSize` ≤ 100) returning `{ items, page, pageSize, totalCount }` | Simple and explainable; search engines are a non-goal |
+| D27 | Stock in a separate **`Inventory`** table (`ProductId, Available, Reserved`, xmin concurrency token); `PUT /products/{id}/stock` **sets** `Available` | Stock updates don't conflict with catalog edits; Phase 2 reservations get their own home |
+| D28 | Product seeds a **sample catalog in Development** (`SeedSampleData`), only into an empty database | Browsing works immediately for demos and later steps |
+| D29 | The first **admin is created from configuration** (`Admin:Email`, `Admin:Password`) at User startup; existing accounts are promoted | Nothing hardcoded; works in every environment |
 
 ---
 
@@ -137,7 +144,7 @@ Internal layout of each service: one project with folders (D15).
 POST /auth/register          POST /auth/login → { accessToken, refreshToken }
 POST /auth/refresh           POST /auth/logout
 GET  /users/me               PUT  /users/me
-GET  /.well-known/jwks.json
+GET  /.well-known/jwks.json        GET /.well-known/openid-configuration
 ```
 **Publishes:** `UserRegistered`, `UserContactChanged`, `UserDeleted`
 **Consumes:** —
@@ -146,7 +153,7 @@ GET  /.well-known/jwks.json
 **Owns:** products, categories, inventory (`Available`, `Reserved` per product), stock reservations (keyed by OrderId).
 ```
 GET  /products?category=&search=&page=     GET /products/{id}
-GET  /categories
+GET  /categories                           [admin] POST /categories   DELETE /categories/{id}
 [admin] POST /products   PUT /products/{id}   DELETE /products/{id}
 [admin] PUT  /products/{id}/stock
 [admin] POST /admin/republish-catalog      # republishes all products (projection bootstrap)

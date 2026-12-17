@@ -82,7 +82,7 @@ app.UseStatusCodePages();   // empty 4xx/5xx responses (e.g. 401 from JwtBearer)
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
-    await DatabaseInitializer.InitializeAsync(app.Services);
+    await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 }
 
 app.UseAuthentication();
