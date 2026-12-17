@@ -3,9 +3,10 @@
 An e-commerce platform built as .NET 10 microservices: a portfolio project.
 Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
-**Status:** Phase 1 in progress. Done: User service (register, login, RS256 JWT + JWKS, refresh tokens),
+**Status:** Phase 1 complete. Done: User service (register, login, RS256 JWT + JWKS, refresh tokens),
 Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout, order
-history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost. Next: Docker Compose.
+history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
+Next: Phase 2 (RabbitMQ, checkout saga, payments, notifications).
 
 ## Prerequisites
 
@@ -49,18 +50,20 @@ logging in as the admin account configured above.
 
 Stop with Ctrl+C. The Postgres container keeps running between runs (its data is kept in a Docker volume).
 
-## Run the User service without Aspire
+## Run the whole system with Docker Compose
+
+Everything runs in containers; only the gateway is published, on http://localhost:8080.
 
 ```bash
-cp deploy/compose/.env.example deploy/compose/.env        # then set a password
-docker compose -f deploy/compose/docker-compose.yml up -d # Postgres on localhost:5433
-
-cd src/Services/User/User.Api
-dotnet user-secrets set "ConnectionStrings:UserDb" \
-  "Host=localhost;Port=5433;Database=shopscale_user;Username=shopscale;Password=<your password>"
-dotnet user-secrets set "Jwt:PrivateKeyPem" "$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)"
-dotnet run
+./deploy/compose/init-secrets.sh                                   # once: generates secrets (gitignored)
+docker compose -f deploy/compose/docker-compose.yml up --build -d
+./deploy/compose/smoke-test.sh                                     # register → login → browse → cart → order
 ```
+
+- Admin login: `admin@shopscale.local` / `cat deploy/compose/secrets/admin_password`
+- Logs: `docker compose -f deploy/compose/docker-compose.yml logs -f gateway` (JSON lines)
+- Stop: `docker compose -f deploy/compose/docker-compose.yml down` (add `-v` to delete the data)
+- Change the port or admin email: copy `deploy/compose/.env.example` to `.env`
 
 ## Tests
 

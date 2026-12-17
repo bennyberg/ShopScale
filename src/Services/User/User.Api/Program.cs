@@ -80,10 +80,12 @@ app.UseExceptionHandler();  // unhandled exceptions -> 500 ProblemDetails
 app.UseStatusCodePages();   // empty 4xx/5xx responses (e.g. 401 from JwtBearer) -> ProblemDetails
 
 if (app.Environment.IsDevelopment())
-{
     app.MapOpenApi();
+
+// Apply migrations (and seed) at startup when enabled: Development and Docker Compose turn it on
+// (D39). EF Core takes a database lock while migrating, so parallel replicas are safe.
+if (app.Configuration.GetValue("Database:MigrateOnStartup", false))
     await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
-}
 
 app.UseAuthentication();
 app.UseAuthorization();

@@ -29,8 +29,16 @@ public static class Extensions
     /// <summary>Health checks with this tag must pass for the process to count as alive.</summary>
     public const string LiveTag = "live";
 
+    /// <summary>Where Docker (and later Kubernetes) mounts secret files.</summary>
+    public const string SecretsDirectory = "/run/secrets";
+
     public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
+        // Each file in /run/secrets becomes one configuration value (D41): a file named
+        // "ConnectionStrings__UserDb" sets ConnectionStrings:UserDb. Added last, so secrets
+        // override appsettings and environment variables. Missing folder = nothing happens.
+        builder.Configuration.AddKeyPerFile(SecretsDirectory, optional: true);
+
         builder.AddSerilogLogging();
         builder.ConfigureOpenTelemetry();
         builder.AddDefaultHealthChecks();
@@ -63,6 +71,10 @@ public static class Extensions
         {
             logger
                 .ReadFrom.Configuration(config) // "Serilog" section in appsettings.json: minimum levels
+                // AddAuthentication() registers ASP.NET Data Protection, which warns at startup that its
+                // keys aren't persisted. No ShopScale service uses it (no cookies, no protected payloads),
+                // so only real errors from it are logged.
+                .MinimumLevel.Override("Microsoft.AspNetCore.DataProtection", Serilog.Events.LogEventLevel.Error)
                 .Enrich.FromLogContext()
                 .Enrich.WithProperty("service", serviceName);
 

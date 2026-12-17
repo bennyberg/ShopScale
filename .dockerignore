@@ -1,0 +1,12 @@
+# Keep the build context small and free of local build output and secrets.
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/*.user
+.git/
+tests/
+deploy/
+**/secrets/
+**/.env
+**/appsettings.Development.json
