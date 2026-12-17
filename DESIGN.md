@@ -73,6 +73,9 @@ An online store built as independently deployable microservices: users, product 
 | D33 | **Phase 1 only:** Order prices checkout lines with one call to Product's batch lookup, behind `IProductPriceSource`. Phase 2 swaps the implementation for the `ProductCatalog` projection (D7) | Documented, temporary exception to §9.6; checkout code doesn't change when it ends |
 | D34 | **Idempotency-Key stored on the order**, unique per `(UserId, IdempotencyKey)`; a repeat returns the original order (202). The unique index settles parallel duplicates | Checkout has no body to compare; the database is the source of truth |
 | D35 | **Order status rules live on the `Order` entity**: customer cancels only `Submitted`/`AwaitingPayment` (repeat cancel is a no-op), admin moves only `Confirmed → Shipped → Delivered`; invalid changes → 409; xmin concurrency token | One place for the rules; final rules from day one, unit-tested |
+| D36 | **Gateway validates JWTs too** (same `AddJwtAuthentication()`): requires a token on `/api/users`, `/api/cart`, `/api/orders`; rejects any invalid token with 401 even on public routes, except `/api/auth/*` (clients refresh with a stale token). Services keep validating; admin checks stay in services | Bad tokens stop at the edge; defense in depth |
+| D37 | **Public URLs = `/api` + the service's own path** (`/api/auth/login`, `/api/products`, `/api/cart`, `/api/orders`); the gateway strips `/api`, routes only listed prefixes (so `/internal/**` and `/.well-known/**` are unreachable), and rewrites `Location` headers to `/api/...` | Clean URLs; internal addresses never leak |
+| D38 | **Rate limits** with ASP.NET Core's built-in fixed-window limiter, in memory per gateway instance: `/api/auth/*` 10/min per client IP, checkout 5/min per user; 429 + `Retry-After` | No extra infrastructure; per-replica counting is acceptable here |
 
 ---
 
@@ -131,7 +134,7 @@ Internal layout of each service: one project with folders (D15).
 
 ## 5. Cross-Cutting Conventions
 
-- **Routing:** clients call the gateway at `/api/{service}/...`. Services never call each other through the gateway.
+- **Routing:** clients call the gateway at `/api/` + the service's own path, e.g. `/api/products`, `/api/orders/checkout` (D37). Services never call each other through the gateway.
 - **IDs:** GUIDs.
 - **Money:** `long AmountCents` + `string Currency` (ISO 4217).
 - **Auth:** JWT signed with RS256 by User service. User exposes a JWKS endpoint; Gateway and services validate tokens with the public key. Claims: `sub` (UserId), `email`, `role` (`customer` | `admin`).
@@ -213,7 +216,7 @@ POST /payments/webhook           # Stripe only: signature-verified, no JWT, dedu
 **Senders:** behind interfaces (`IEmailSender`, `ISmsSender`); SMTP→Mailpit in dev, SendGrid/Twilio in prod.
 
 ### 6.7 Gateway — YARP
-Routes `/api/{service}/**` to services; validates JWT; rate-limits auth endpoints and checkout; does not route `/internal/**`; propagates trace context.
+Routes `/api/{auth,users,products,categories,cart,orders}/**` to services (D37); validates JWT (D36); rate-limits auth endpoints and checkout (D38); does not route `/internal/**`; propagates trace context.
 
 ---
 

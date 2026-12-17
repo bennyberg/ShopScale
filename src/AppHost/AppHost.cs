@@ -65,7 +65,7 @@ var cart = builder.AddDotnetProject("cart", "../Services/Cart/Cart.Api/Cart.Api.
     .WithEnvironment("Internal__ApiKey", internalApiKey)
     .WithHttpHealthCheck("/health/ready");
 
-builder.AddDotnetProject("order", "../Services/Order/Order.Api/Order.Api.csproj")
+var order = builder.AddDotnetProject("order", "../Services/Order/Order.Api/Order.Api.csproj")
     .WithReference(orderDb)
     .WithReference(cart)                // service discovery: http://cart -> Cart's real URL
     .WithReference(product)             // Phase 1 only: prices from Product (D33)
@@ -74,6 +74,20 @@ builder.AddDotnetProject("order", "../Services/Order/Order.Api/Order.Api.csproj"
     .WaitFor(product)
     .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithEnvironment("Internal__ApiKey", internalApiKey) // presented to Cart's /internal endpoint
+    .WithHttpHealthCheck("/health/ready");
+
+// ---------- Gateway: the only entry point for clients (http://localhost:5080/api/...) ----------
+
+builder.AddDotnetProject("gateway", "../Gateway/Gateway.csproj")
+    .WithReference(user)                // service discovery for every cluster in its YARP config
+    .WithReference(product)
+    .WithReference(cart)
+    .WithReference(order)
+    .WaitFor(user)
+    .WaitFor(product)
+    .WaitFor(cart)
+    .WaitFor(order)
+    .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithHttpHealthCheck("/health/ready");
 
 builder.Build().Run();
