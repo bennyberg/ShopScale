@@ -10,11 +10,13 @@ WORKDIR /src
 #    downloads are skipped on later builds unless a .csproj changes.
 COPY global.json Directory.Build.props ./
 COPY src/ServiceDefaults/ServiceDefaults.csproj src/ServiceDefaults/
+COPY src/Contracts/Contracts.csproj src/Contracts/
 COPY src/Gateway/Gateway.csproj src/Gateway/
 RUN dotnet restore src/Gateway/Gateway.csproj
 
 # 2. Then copy the source and publish a Release build.
 COPY src/ServiceDefaults/ src/ServiceDefaults/
+COPY src/Contracts/ src/Contracts/
 COPY src/Gateway/ src/Gateway/
 RUN dotnet publish src/Gateway/Gateway.csproj -c Release -o /app --no-restore /p:UseAppHost=false
 

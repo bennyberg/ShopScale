@@ -198,6 +198,10 @@ namespace ShopScale.PaymentService.Data.Migrations
                     b.Property<long>("AmountCents")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("CheckoutTraceParent")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("ClientSecret")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");

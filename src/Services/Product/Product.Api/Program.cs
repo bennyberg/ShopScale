@@ -43,6 +43,7 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", false))
         app.Services, app.Configuration.GetValue("SeedSampleData", false), app.Logger);
 
 app.UseAuthentication();
+app.UseRequestContextTelemetry(); // UserId (and OrderId from the route) on logs and spans (D60)
 app.UseAuthorization();
 app.MapControllers();
 

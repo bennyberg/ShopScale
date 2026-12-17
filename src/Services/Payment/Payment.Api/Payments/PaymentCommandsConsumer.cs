@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using MassTransit;
 using ShopScale.Contracts.Payments;
 using ShopScale.PaymentService.Data;
@@ -27,7 +28,8 @@ public class PaymentCommandsConsumer(
 
         var intent = await gateway.CreateIntentAsync(m.OrderId, m.AmountCents, m.Currency, context.CancellationToken);
         db.Payments.Add(Payment.Create(m.OrderId, m.UserId, m.AmountCents, m.Currency,
-            gateway.Name, intent.Id, intent.ClientSecret, clock.GetUtcNow()));
+            gateway.Name, intent.Id, intent.ClientSecret, clock.GetUtcNow(),
+            checkoutTraceParent: Activity.Current?.Id)); // "00-<trace id>-<span id>-01" (D61)
     }
 
     public async Task Consume(ConsumeContext<CancelPayment> context)

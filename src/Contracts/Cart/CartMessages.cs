@@ -13,4 +13,4 @@ public record CartItem(Guid ProductId, int Qty);
 /// The order is confirmed: subtract the ordered quantities from the user's cart and drop lines
 /// that reach 0 (D8). OrderId makes a repeated command a no-op (D55).
 /// </summary>
-public record ClearCart(Guid OrderId, Guid UserId, IReadOnlyList<CartItem> Items);
+public record ClearCart(Guid OrderId, Guid UserId, IReadOnlyList<CartItem> Items) : IOrderMessage;

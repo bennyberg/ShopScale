@@ -23,7 +23,7 @@ public class OrdersController(OrderDbContext db, CheckoutService checkout, TimeP
 
     /// <summary>
     /// Creates an order from the user's cart. 202 Accepted: in Phase 2 the order is confirmed
-    /// later by the saga, and clients poll GET /orders/{id}. Repeating the call with the same
+    /// later by the saga, and clients poll GET /orders/{orderId}. Repeating the call with the same
     /// Idempotency-Key returns the same order (D34).
     /// </summary>
     [HttpPost("checkout")]
@@ -63,7 +63,8 @@ public class OrdersController(OrderDbContext db, CheckoutService checkout, TimeP
         }
 
         var order = result.Order!;
-        return AcceptedAtAction(nameof(Get), new { id = order.Id }, new CheckoutResponse(order.Id, order.Status.ToString()));
+        RequestContextTelemetry.TagOrder(order.Id); // the checkout span becomes searchable by order.id (D60)
+        return AcceptedAtAction(nameof(Get), new { orderId = order.Id }, new CheckoutResponse(order.Id, order.Status.ToString()));
     }
 
     /// <summary>The signed-in user's orders, newest first.</summary>
@@ -82,18 +83,18 @@ public class OrdersController(OrderDbContext db, CheckoutService checkout, TimeP
     }
 
     /// <summary>Customers see their own orders; admins see any. Others get 404, not 403, so ids don't leak.</summary>
-    [HttpGet("{id:guid}")]
-    public async Task<IActionResult> Get(Guid id, CancellationToken ct)
+    [HttpGet("{orderId:guid}")]
+    public async Task<IActionResult> Get(Guid orderId, CancellationToken ct)
     {
-        var order = await FindVisibleAsync(id, ct);
+        var order = await FindVisibleAsync(orderId, ct);
         return order is null ? NotFoundProblem() : Ok(OrderResponse.From(order));
     }
 
     /// <summary>Customer cancel; allowed until payment succeeds. Cancelling twice is fine (idempotent).</summary>
-    [HttpPost("{id:guid}/cancel")]
-    public async Task<IActionResult> Cancel(Guid id, CancellationToken ct)
+    [HttpPost("{orderId:guid}/cancel")]
+    public async Task<IActionResult> Cancel(Guid orderId, CancellationToken ct)
     {
-        var order = await db.Orders.SingleOrDefaultAsync(o => o.Id == id && o.UserId == UserId, ct);
+        var order = await db.Orders.SingleOrDefaultAsync(o => o.Id == orderId && o.UserId == UserId, ct);
         if (order is null)
             return NotFoundProblem();
 
@@ -109,16 +110,16 @@ public class OrdersController(OrderDbContext db, CheckoutService checkout, TimeP
             await db.SaveChangesAsync(ct); // writes the message to the outbox
         }
 
-        // 202: accepted; GET /orders/{id} shows Cancelled once the saga has handled it.
-        return AcceptedAtAction(nameof(Get), new { id }, OrderResponse.From(order));
+        // 202: accepted; GET /orders/{orderId} shows Cancelled once the saga has handled it.
+        return AcceptedAtAction(nameof(Get), new { orderId }, OrderResponse.From(order));
     }
 
     /// <summary>Admin: Confirmed -> Shipped -> Delivered (D35).</summary>
-    [HttpPatch("{id:guid}/status")]
+    [HttpPatch("{orderId:guid}/status")]
     [Authorize(Policy = AdminPolicy)]
-    public async Task<IActionResult> UpdateStatus(Guid id, UpdateStatusRequest request, CancellationToken ct)
+    public async Task<IActionResult> UpdateStatus(Guid orderId, UpdateStatusRequest request, CancellationToken ct)
     {
-        var order = await db.Orders.SingleOrDefaultAsync(o => o.Id == id, ct);
+        var order = await db.Orders.SingleOrDefaultAsync(o => o.Id == orderId, ct);
         if (order is null)
             return NotFoundProblem();
 

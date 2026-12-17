@@ -20,7 +20,8 @@ namespace Microsoft.Extensions.Hosting;
 ///  - Retries (§9.3): 3 immediate retries, then delayed redelivery after 5 s, 30 s and 2 min,
 ///    then the message goes to the endpoint's "_error" queue. Never retried forever.
 ///  - Delayed messages use RabbitMQ's delayed-exchange plugin (D45), also used by saga timeouts.
-///  - Tracing: a message continues the trace of whatever sent it (§11).
+///  - Tracing: a message continues the trace of whatever sent it (§11), and an order message's
+///    OrderId is added to its logs and span (D60).
 ///
 /// Configuration: ConnectionStrings:RabbitMq, e.g. amqp://user:pass@rabbitmq:5672
 /// </summary>
@@ -52,6 +53,8 @@ public static class MessagingExtensions
 
             bus.AddConfigureEndpointsCallback((context, _, endpoint) =>
             {
+                // OrderId on log lines and spans while an order message is handled (D60).
+                endpoint.UseConsumeFilter(typeof(OrderContextConsumeFilter<>), context);
                 // 3 immediate retries, each a fresh attempt with its own transaction. Set per endpoint
                 // (not on the transport) so it sits in front of the outbox, and applies in tests too.
                 endpoint.UseMessageRetry(r => r.Immediate(3));
@@ -74,7 +77,11 @@ public static class MessagingExtensions
     {
         return builder.AddMessagingCore(serviceName, bus =>
         {
-            bus.AddConfigureEndpointsCallback((_, _, endpoint) => endpoint.UseMessageRetry(r => r.Immediate(3)));
+            bus.AddConfigureEndpointsCallback((context, _, endpoint) =>
+            {
+                endpoint.UseConsumeFilter(typeof(OrderContextConsumeFilter<>), context);
+                endpoint.UseMessageRetry(r => r.Immediate(3));
+            });
             configure?.Invoke(bus);
         });
     }
@@ -99,6 +106,9 @@ public static class MessagingExtensions
             bus.UsingRabbitMq((context, rabbit) =>
             {
                 rabbit.Host(new Uri(connectionString));
+
+                // IOrderMessage is only a marker (D60): don't create a RabbitMQ exchange for it.
+                rabbit.Publish<ShopScale.Contracts.IOrderMessage>(p => p.Exclude = true);
 
                 // Delayed messages via the rabbitmq_delayed_message_exchange plugin (D45).
                 rabbit.UseDelayedMessageScheduler();

@@ -1,0 +1,29 @@
+# OpenTelemetry Collector (DESIGN.md D60): every service sends traces, metrics and logs here over
+# OTLP; the collector batches them and forwards each signal to its store. Services only know this
+# one address, so a store can be replaced without touching them.
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+processors:
+  # Drops data instead of crashing when the collector runs out of memory.
+  memory_limiter: { check_interval: 1s, limit_mib: 200 }
+  # Sends in batches: far fewer requests to the stores.
+  batch: {}
+
+exporters:
+  otlp/tempo:           # traces → Tempo
+    endpoint: tempo:4317
+    tls: { insecure: true }   # plain gRPC inside the Compose network
+  otlphttp/prometheus:  # metrics → Prometheus's OTLP receiver
+    endpoint: http://prometheus:9090/api/v1/otlp
+  otlphttp/loki:        # logs → Loki's OTLP endpoint
+    endpoint: http://loki:3100/otlp
+
+service:
+  pipelines:
+    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp/tempo] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/prometheus] }
+    logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/loki] }

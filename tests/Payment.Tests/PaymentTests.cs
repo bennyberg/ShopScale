@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -128,6 +129,22 @@ public class PaymentTests(PaymentApiFactory factory) : IClassFixture<PaymentApiF
     }
 
     // ---------- helpers ----------
+
+    [Fact]
+    public async Task Outcome_span_links_back_to_the_checkout_trace()
+    {
+        using var spans = new SpanCapture("Microsoft.AspNetCore");
+        var (orderId, owner) = await CreatePaymentAsync();
+        var traceParent = (await factory.FindAsync(orderId))!.CheckoutTraceParent;
+        Assert.NotNull(traceParent); // the CreatePayment handling's trace context (D61)
+
+        await SimulateAsync(owner, orderId, "succeeded");
+
+        var outcome = await spans.WithTagAsync("order.id", orderId.ToString());
+        var link = Assert.Single(outcome.Links);
+        Assert.Equal(ActivityContext.Parse(traceParent, null).TraceId, link.Context.TraceId);
+        Assert.NotEqual(outcome.TraceId, link.Context.TraceId); // a trace of its own, linked
+    }
 
     private async Task<(Guid OrderId, HttpClient Owner)> CreatePaymentAsync(long amountCents = 2500)
     {

@@ -56,5 +56,7 @@ write stripe_webhook_secret ""
 write jwt_private_key "$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
 write admin_password "Adm-$(openssl rand -hex 12)-9x"
 write internal_api_key "$(openssl rand -hex 32)"
+write grafana_admin_password "$(password)"
 
 echo "Secrets are in deploy/compose/$dir (gitignored). Admin password: cat deploy/compose/$dir/admin_password"
+echo "Grafana (http://localhost:3000, user admin): cat deploy/compose/$dir/grafana_admin_password"
