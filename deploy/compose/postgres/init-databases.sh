@@ -26,6 +26,6 @@ SQL
   echo "created database shopscale_${service} for role ${service}_svc"
 }
 
-for service in user product order payment; do
+for service in user product order payment notification; do
   create_service_db "$service"
 done

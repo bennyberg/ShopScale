@@ -1,3 +1,4 @@
+using MassTransit;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -7,7 +8,7 @@ namespace ShopScale.User.Api.Data;
 
 /// <summary>
 /// EF Core DbContext. IdentityDbContext adds the Identity tables (AspNetUsers, AspNetRoles, ...);
-/// we add our own RefreshTokens table on top.
+/// we add our own RefreshTokens table and MassTransit's outbox tables on top.
 /// </summary>
 public class UserDbContext(DbContextOptions<UserDbContext> options)
     : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
@@ -18,9 +19,16 @@ public class UserDbContext(DbContextOptions<UserDbContext> options)
     {
         base.OnModelCreating(builder); // configures the Identity tables
 
+        // MassTransit's transactional outbox + inbox tables (D44): user events are saved in the
+        // same transaction as the user, then sent to RabbitMQ.
+        builder.AddInboxStateEntity();
+        builder.AddOutboxMessageEntity();
+        builder.AddOutboxStateEntity();
+
         builder.Entity<AppUser>(u =>
         {
             u.Property(x => x.Name).HasMaxLength(200);
+            u.Property(x => x.ContactVersion).HasDefaultValue(1L); // existing users start at 1
         });
 
         builder.Entity<RefreshToken>(t =>

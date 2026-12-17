@@ -10,11 +10,13 @@ WORKDIR /src
 #    downloads are skipped on later builds unless a .csproj changes.
 COPY global.json Directory.Build.props ./
 COPY src/ServiceDefaults/ServiceDefaults.csproj src/ServiceDefaults/
+COPY src/Contracts/Contracts.csproj src/Contracts/
 COPY src/Services/User/User.Api/User.Api.csproj src/Services/User/User.Api/
 RUN dotnet restore src/Services/User/User.Api/User.Api.csproj
 
 # 2. Then copy the source and publish a Release build.
 COPY src/ServiceDefaults/ src/ServiceDefaults/
+COPY src/Contracts/ src/Contracts/
 COPY src/Services/User/User.Api/ src/Services/User/User.Api/
 RUN dotnet publish src/Services/User/User.Api/User.Api.csproj -c Release -o /app --no-restore /p:UseAppHost=false
 

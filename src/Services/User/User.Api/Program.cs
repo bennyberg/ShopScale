@@ -68,6 +68,10 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
     });
 builder.Services.AddAuthorization();
 
+// RabbitMQ + outbox (ServiceDefaults). User only publishes: UserRegistered and UserContactChanged
+// go out through the outbox, in the same transaction as the change (D44, D57).
+builder.AddMessaging<WebApplicationBuilder, UserDbContext>("user");
+
 // Adds the database to /health/ready (ServiceDefaults maps the endpoints).
 builder.Services.AddHealthChecks().AddDbContextCheck<UserDbContext>("database");
 

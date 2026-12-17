@@ -41,6 +41,11 @@ Content-Type: application/json
 
 { "refreshToken": "{{refreshToken}}" }
 
+### [admin] Republish every user's contact details (fills Notification's contacts, D57)
+# Log in as the admin account first and use its access token here.
+POST {{base}}/users/republish
+Authorization: Bearer {{accessToken}}
+
 ### Public signing keys
 GET {{base}}/.well-known/jwks.json
 

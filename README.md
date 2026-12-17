@@ -3,7 +3,7 @@
 An e-commerce platform built as .NET 10 microservices: a portfolio project.
 Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
-**Status:** Phase 1 complete; Phase 2 in progress. Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1 and 2 complete. Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -12,7 +12,9 @@ cancels on out-of-stock, customer cancel or payment timeout, and releases stock 
 The Payment service completes the saga: a paid order is confirmed, its stock committed and the bought items taken
 out of the cart; a declined card or a timeout cancels it and releases the stock. Stripe test mode is optional: without
 keys a fake gateway is used (see "Payments" below).
-Next: the Notification service (emails via Mailpit).
+The Notification service emails the customer when an order is confirmed or cancelled (Mailpit locally, see
+"Emails" below); it keeps its own copy of users' contact details from User's events.
+Next: Phase 3, observability.
 
 ## Prerequisites
 
@@ -38,7 +40,7 @@ Start:
 ASPIRE_ALLOW_UNSECURED_TRANSPORT=true dotnet run --project src/AppHost --launch-profile http
 ```
 
-The console prints a dashboard link (logs, traces, metrics, pgAdmin, RabbitMQ management UI).
+The console prints a dashboard link (logs, traces, metrics, pgAdmin, RabbitMQ management UI, Mailpit inbox).
 
 **Clients use the gateway:** http://localhost:5080/api/... (e.g. `/api/auth/login`, `/api/products`,
 `/api/cart`, `/api/orders/checkout`). It checks tokens, applies rate limits and never exposes `/internal/**`.
@@ -51,6 +53,7 @@ The services' own ports below are for development and debugging only.
 | Cart | http://localhost:5110 | [Cart.Api.http](src/Services/Cart/Cart.Api/Cart.Api.http) |
 | Order | http://localhost:5120 | [Order.Api.http](src/Services/Order/Order.Api/Order.Api.http) |
 | Payment | http://localhost:5130 | |
+| Notification | http://localhost:5140 | none: no HTTP API, only `/health/*` |
 
 In Development, Product starts with a sample catalog. Admin endpoints need an access token from
 logging in as the admin account configured above.
@@ -59,11 +62,13 @@ Stop with Ctrl+C. The Postgres, Redis and RabbitMQ containers keep running betwe
 
 **Upgrading a database created before Phase 2:** its products were seeded before any events existed, so Order's
 price catalog starts empty and checkout answers 422. Fill it once as admin: `POST /api/products/republish`
-(also in [Product.Api.http](src/Services/Product/Product.Api/Product.Api.http)).
+(also in [Product.Api.http](src/Services/Product/Product.Api/Product.Api.http)). Likewise, users who registered
+before the Notification service existed get no emails until you run `POST /api/users/republish` once as admin.
 
 ## Run the whole system with Docker Compose
 
-Everything runs in containers; only the gateway is published, on http://localhost:8080.
+Everything runs in containers; only the gateway (http://localhost:8080) and the Mailpit inbox
+(http://localhost:8025) are published.
 
 ```bash
 ./deploy/compose/init-secrets.sh                                   # once: generates secrets (gitignored)
@@ -78,7 +83,7 @@ docker compose -f deploy/compose/docker-compose.yml up --build -d
 - Upgrading a stack created before Phase 2: run `init-secrets.sh` again (it only adds missing secrets), then
   `up --build -d`, then add the databases of new services to the existing Postgres volume and restart them:
   `docker compose -f deploy/compose/docker-compose.yml exec postgres bash /docker-entrypoint-initdb.d/init-databases.sh`
-  (skips existing ones), and republish the catalog once as admin, as described above
+  (skips existing ones), and republish the catalog and the users once as admin, as described above
 
 ## Payments
 
@@ -129,6 +134,17 @@ payment form in the browser would do this. ShopScale has no frontend yet, so you
 
 Stripe then sends the webhook, the `stripe-cli` container forwards it, and `GET /api/orders/{orderId}` shows
 `Confirmed` (or `Cancelled` for the declined card).
+
+## Emails
+
+When an order is confirmed or cancelled, the Notification service emails the customer. Locally every email goes
+to [Mailpit](https://mailpit.axllent.org/), a fake mail server with a web inbox: nothing reaches a real address.
+
+- Aspire: the `mailpit` resource's `http` link in the dashboard
+- Docker Compose: http://localhost:8025 (`MAILPIT_PORT` in `.env` changes it)
+
+Customers with a phone number also get a text; in development it's only written to the Notification log (D58):
+look for `SMS to` in the dashboard or in `docker compose -f deploy/compose/docker-compose.yml logs notification`.
 
 ## Tests
 
