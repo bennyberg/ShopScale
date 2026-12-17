@@ -1,0 +1,43 @@
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using OpenTelemetry.Trace;
+using ShopScale.ProductService.Data;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Shared setup from src/ServiceDefaults: Serilog, OpenTelemetry, health checks, HttpClient defaults.
+builder.AddServiceDefaults();
+// Validates JWTs issued by the User service (keys fetched from Auth:Authority) + "admin" policy.
+builder.AddJwtAuthentication();
+
+builder.Services.AddControllers();
+builder.Services.AddOpenApi();
+builder.Services.AddProblemDetails();
+builder.Services.AddSingleton(TimeProvider.System);
+
+builder.Services.AddDbContext<ProductDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("ProductDb")));
+builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
+builder.Services.AddHealthChecks().AddDbContextCheck<ProductDbContext>("database");
+
+var app = builder.Build();
+
+app.UseServiceDefaults();   // request logging + /health/live and /health/ready
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    await DatabaseInitializer.InitializeAsync(
+        app.Services, app.Configuration.GetValue("SeedSampleData", false), app.Logger);
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapControllers();
+
+app.Run();
+
+// Visible to the test project (WebApplicationFactory<Program>).
+public partial class Program;
