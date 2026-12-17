@@ -189,10 +189,11 @@ public class OrderApiTests(OrderApiFactory factory) : IClassFixture<OrderApiFact
         var orderId = await CheckoutIdAsync(client);
 
         var first = await client.PostAsync($"/orders/{orderId}/cancel", null);
-        var second = await client.PostAsync($"/orders/{orderId}/cancel", null);
+        Assert.Equal(HttpStatusCode.Accepted, first.StatusCode); // the saga cancels it (D48)
+        await factory.WaitForStatusAsync(orderId, OrderStatus.Cancelled);
 
-        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var second = await client.PostAsync($"/orders/{orderId}/cancel", null);
+        Assert.Equal(HttpStatusCode.Accepted, second.StatusCode);
         var order = await second.Content.ReadFromJsonAsync<OrderResponse>();
         Assert.Equal(("Cancelled", "Cancelled by customer"), (order!.Status, order.CancelReason));
     }

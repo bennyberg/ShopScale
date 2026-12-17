@@ -4,6 +4,7 @@ using MassTransit.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using ShopScale.Contracts.Products;
 using ShopScale.ProductService.Contracts;
+using ShopScale.Testing;
 
 namespace ShopScale.Product.Tests;
 
@@ -42,7 +43,8 @@ public partial class ProductApiTests
         var update = new UpdateProductRequest("Ghost", null, 1, "USD", null);
         Assert.Equal(HttpStatusCode.NotFound, (await _admin.PutAsJsonAsync($"/products/{missing}", update)).StatusCode);
 
-        Assert.False(await Harness.Published.Any<ProductUpdated>(x => x.Context.Message.ProductId == missing));
+        await Task.Delay(1500); // longer than the outbox's 1 s polling
+        Assert.False(Harness.Published.Select<ProductUpdated>(x => x.Context.Message.ProductId == missing).Any());
     }
 
     [Fact]
@@ -63,13 +65,8 @@ public partial class ProductApiTests
         Assert.Equal(created.Version, republished.Version);
 
         // ...and a deleted one as ProductDeleted, so a rebuilt projection learns it's gone.
-        Assert.True(await Harness.Published.Any<ProductDeleted>(x => x.Context.Message.ProductId == gone.Id));
+        await PublishedAsync<ProductDeleted>(m => m.ProductId == gone.Id);
     }
 
-    private async Task<T> PublishedAsync<T>(Func<T, bool> match) where T : class
-    {
-        var message = await Harness.Published.SelectAsync<T>(x => match(x.Context.Message)).FirstOrDefault();
-        Assert.True(message is not null, $"No {typeof(T).Name} was published.");
-        return message.Context.Message;
-    }
+    private Task<T> PublishedAsync<T>(Func<T, bool> match) where T : class => Harness.PublishedAsync(match);
 }

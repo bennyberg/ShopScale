@@ -1,3 +1,5 @@
+using ShopScale.Contracts.Stock;
+using ShopScale.ProductService.Stock;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using OpenTelemetry.Trace;
@@ -20,8 +22,10 @@ builder.Services.AddDbContext<ProductDbContext>(options =>
 builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
 builder.Services.AddHealthChecks().AddDbContextCheck<ProductDbContext>("database");
 
-// RabbitMQ + outbox (ServiceDefaults). Product only publishes in this step; no consumers yet.
-builder.AddMessaging<WebApplicationBuilder, ProductDbContext>("product");
+// RabbitMQ + outbox/inbox (ServiceDefaults). Product publishes product events and handles the
+// checkout saga's stock commands on queue "product-stock" (D51).
+builder.AddMessaging<WebApplicationBuilder, ProductDbContext>("product", bus =>
+    bus.AddConsumer<StockConsumer>().Endpoint(e => e.Name = StockQueue.Name));
 
 var app = builder.Build();
 

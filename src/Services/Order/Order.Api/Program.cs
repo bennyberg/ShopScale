@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using OpenTelemetry.Trace;
+using MassTransit;
 using ShopScale.OrderService.Catalog;
+using ShopScale.OrderService.Checkout.Saga;
 using ShopScale.OrderService.Checkout;
 using ShopScale.OrderService.Data;
 
@@ -23,9 +25,24 @@ builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
 builder.Services.AddHealthChecks().AddDbContextCheck<OrderDbContext>("database");
 
 // RabbitMQ + outbox/inbox (ServiceDefaults). Product's events keep the local price catalog
-// up to date (queue "order-product-catalog").
+// up to date (queue "order-product-catalog"); the checkout saga runs on "order-checkout-state".
+builder.Services.Configure<CheckoutOptions>(builder.Configuration.GetSection(CheckoutOptions.SectionName));
 builder.AddMessaging<WebApplicationBuilder, OrderDbContext>("order", bus =>
-    bus.AddConsumer<ProductCatalogConsumer>());
+{
+    bus.AddConsumer<ProductCatalogConsumer>();
+
+    // The checkout saga (§7). Its rows live in OrderDbContext, so a step's saga row, order changes
+    // and outgoing messages commit together. Pessimistic: the row is locked while a message is
+    // handled, so two messages for one order never run at the same time (D50).
+    bus.AddSagaStateMachine<CheckoutStateMachine, CheckoutState>()
+        .EntityFrameworkRepository(r =>
+        {
+            r.ConcurrencyMode = ConcurrencyMode.Pessimistic;
+            r.IsolationLevel = System.Data.IsolationLevel.ReadCommitted; // see AddMessaging
+            r.ExistingDbContext<OrderDbContext>();
+            r.UsePostgres();
+        });
+});
 
 // The one remaining sync call (§9.6). "http://cart" is a logical name: service discovery
 // turns it into a real URL (Aspire injects it; appsettings.Development.json has a fallback).

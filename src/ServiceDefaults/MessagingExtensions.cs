@@ -43,11 +43,21 @@ public static class MessagingExtensions
                 // Publishing from controllers (outside a consumer) also goes through the outbox.
                 outbox.UseBusOutbox();
                 outbox.QueryDelay = TimeSpan.FromSeconds(1);
+                // Read Committed, not MassTransit's default Repeatable Read: a message that waits
+                // for a row lock (the saga's, D50) then continues with the fresh row instead of
+                // failing with "could not serialize access". Consumers guard their own updates
+                // with xmin tokens or primary keys.
+                outbox.IsolationLevel = System.Data.IsolationLevel.ReadCommitted;
             });
 
-            // Every consumer endpoint gets the inbox (deduplication) + outbox (its own outgoing messages).
             bus.AddConfigureEndpointsCallback((context, _, endpoint) =>
-                endpoint.UseEntityFrameworkOutbox<TDbContext>(context));
+            {
+                // 3 immediate retries, each a fresh attempt with its own transaction. Set per endpoint
+                // (not on the transport) so it sits in front of the outbox, and applies in tests too.
+                endpoint.UseMessageRetry(r => r.Immediate(3));
+                // Inbox (deduplication) + outbox (the consumer's own outgoing messages).
+                endpoint.UseEntityFrameworkOutbox<TDbContext>(context);
+            });
 
             configure?.Invoke(bus);
         });
@@ -65,6 +75,9 @@ public static class MessagingExtensions
             // Queue names: kebab-case, prefixed with the service, e.g. "order-product-catalog".
             bus.SetEndpointNameFormatter(new KebabCaseEndpointNameFormatter(serviceName, includeNamespace: false));
 
+            // IMessageScheduler for code that schedules messages; sagas use the bus setting below.
+            bus.AddDelayedMessageScheduler();
+
             configure(bus);
 
             bus.UsingRabbitMq((context, rabbit) =>
@@ -74,11 +87,10 @@ public static class MessagingExtensions
                 // Delayed messages via the rabbitmq_delayed_message_exchange plugin (D45).
                 rabbit.UseDelayedMessageScheduler();
 
-                // Order matters: the outer filter (delayed redelivery) only kicks in
-                // after the inner one (immediate retries) has given up.
+                // Once the immediate retries (per endpoint, above) have given up: try again later,
+                // then the message goes to the endpoint's "_error" queue.
                 rabbit.UseDelayedRedelivery(r => r.Intervals(
                     TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)));
-                rabbit.UseMessageRetry(r => r.Immediate(3));
 
                 rabbit.ConfigureEndpoints(context);
             });

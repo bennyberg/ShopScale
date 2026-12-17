@@ -9,6 +9,7 @@ public class ProductDbContext(DbContextOptions<ProductDbContext> options) : DbCo
     public DbSet<Product> Products => Set<Product>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Inventory> Inventory => Set<Inventory>();
+    public DbSet<StockReservation> StockReservations => Set<StockReservation>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -38,6 +39,16 @@ public class ProductDbContext(DbContextOptions<ProductDbContext> options) : DbCo
             c.Property(x => x.Name).HasMaxLength(100);
             c.Property(x => x.Slug).HasMaxLength(100);
             c.HasIndex(x => x.Slug).IsUnique();
+        });
+
+        builder.Entity<StockReservation>(r =>
+        {
+            r.HasKey(x => x.OrderId);
+            r.Property(x => x.OrderId).ValueGeneratedNever(); // Order's id
+            r.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            // Small lists that are only ever read with their reservation: one jsonb column each.
+            r.OwnsMany(x => x.Items, i => i.ToJson());
+            r.OwnsMany(x => x.ShortItems, i => i.ToJson());
         });
 
         builder.Entity<Inventory>(i =>

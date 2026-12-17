@@ -7,8 +7,9 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
-keeps its own price catalog from them, so checkout no longer calls Product.
-Next: the checkout saga with stock reservation, then payments and notifications.
+keeps its own price catalog from them, so checkout no longer calls Product. The checkout saga reserves stock,
+cancels on out-of-stock, customer cancel or payment timeout, and releases stock when needed.
+Next: the Payment service (Stripe test mode), which completes the saga, then notifications.
 
 ## Prerequisites
 
