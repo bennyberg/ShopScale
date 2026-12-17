@@ -1,3 +1,4 @@
+using MassTransit;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using ShopScale.User.Api.Domain;
@@ -22,7 +23,8 @@ public static class DatabaseInitializer
         }
 
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
-        await EnsureAdminAsync(userManager, configuration, logger);
+        var publisher = scope.ServiceProvider.GetRequiredService<IPublishEndpoint>();
+        await EnsureAdminAsync(db, userManager, publisher, configuration, logger);
     }
 
     /// <summary>
@@ -30,7 +32,8 @@ public static class DatabaseInitializer
     /// environment variables), make sure that account exists and has the admin role.
     /// An existing account with that email is promoted; its password is left unchanged.
     /// </summary>
-    private static async Task EnsureAdminAsync(UserManager<AppUser> userManager, IConfiguration configuration, ILogger logger)
+    private static async Task EnsureAdminAsync(
+        UserDbContext db, UserManager<AppUser> userManager, IPublishEndpoint publisher, IConfiguration configuration, ILogger logger)
     {
         var email = configuration["Admin:Email"];
         var password = configuration["Admin:Password"];
@@ -41,10 +44,15 @@ public static class DatabaseInitializer
         if (admin is null)
         {
             admin = new AppUser { Id = Guid.NewGuid(), UserName = email, Email = email, Name = "Administrator" };
+            // Like registration: the account and its UserRegistered event are saved together (D57).
+            await using var transaction = await db.Database.BeginTransactionAsync();
             var created = await userManager.CreateAsync(admin, password);
             if (!created.Succeeded)
                 throw new InvalidOperationException(
                     "Could not create the configured admin: " + string.Join("; ", created.Errors.Select(e => e.Description)));
+            await publisher.Publish(UserEvents.Registered(admin));
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
             logger.LogInformation("Created admin account {AdminEmail}", email);
         }
 

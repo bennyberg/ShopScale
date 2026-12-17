@@ -11,6 +11,9 @@
   <Folder Name="/src/Services/Cart/">
     <Project Path="src/Services/Cart/Cart.Api/Cart.Api.csproj" />
   </Folder>
+  <Folder Name="/src/Services/Notification/">
+    <Project Path="src/Services/Notification/Notification.Api/Notification.Api.csproj" />
+  </Folder>
   <Folder Name="/src/Services/Order/">
     <Project Path="src/Services/Order/Order.Api/Order.Api.csproj" />
   </Folder>
@@ -23,6 +26,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Cart.Tests/Cart.Tests.csproj" />
     <Project Path="tests/Gateway.Tests/Gateway.Tests.csproj" />
+    <Project Path="tests/Notification.Tests/Notification.Tests.csproj" />
     <Project Path="tests/Order.Tests/Order.Tests.csproj" />
     <Project Path="tests/Payment.Tests/Payment.Tests.csproj" />
     <Project Path="tests/Product.Tests/Product.Tests.csproj" />

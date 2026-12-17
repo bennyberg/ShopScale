@@ -26,12 +26,12 @@ password() { openssl rand -hex 24; }
 
 # Postgres: one admin password, plus one login per service database (D42).
 write postgres_password "$(password)"
-for svc in user product order payment; do
+for svc in user product order payment notification; do
   write "${svc}_db_password" "$(password)"
 done
 
 # Connection strings use the service's own login (read back from the files, so they always match).
-for svc in user product order payment; do
+for svc in user product order payment notification; do
   pw=$(cat "$dir/${svc}_db_password")
   write "${svc}_db_connection" "Host=postgres;Port=5432;Database=shopscale_${svc};Username=${svc}_svc;Password=${pw}"
 done

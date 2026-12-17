@@ -19,6 +19,7 @@ var userDb = postgres.AddDatabase("UserDb", databaseName: "shopscale_user");
 var productDb = postgres.AddDatabase("ProductDb", databaseName: "shopscale_product");
 var orderDb = postgres.AddDatabase("OrderDb", databaseName: "shopscale_order");
 var paymentDb = postgres.AddDatabase("PaymentDb", databaseName: "shopscale_payment");
+var notificationDb = postgres.AddDatabase("NotificationDb", databaseName: "shopscale_notification");
 
 // Redis for carts (D5). Carts expire on their own, but a data volume keeps them across restarts.
 var cartRedis = builder.AddRedis("CartRedis")
@@ -33,6 +34,12 @@ var rabbitMq = builder.AddRabbitMQ("RabbitMq")
     .WithHttpEndpoint(targetPort: 15672, name: "management") // management UI, linked from the dashboard
     .WithDataVolume()
     .WithLifetime(ContainerLifetime.Persistent);
+
+// Mailpit: a fake mail server for development. It accepts every email over SMTP and shows it in
+// a web inbox (linked from the dashboard as "http"). Nothing is ever delivered to a real address.
+var mailpit = builder.AddContainer("mailpit", "axllent/mailpit", "v1.35.1")
+    .WithHttpEndpoint(targetPort: 8025, name: "http")
+    .WithEndpoint(targetPort: 1025, name: "smtp", scheme: "tcp");
 
 // ---------- Secrets ----------
 
@@ -52,9 +59,27 @@ var internalApiKey = builder.AddParameter("internal-api-key", secret: true);
 
 // ---------- Services ----------
 
+// Notification: no HTTP API, only messages in and emails out (§6.6).
+var mailpitSmtp = mailpit.GetEndpoint("smtp");
+var notification = builder.AddDotnetProject("notification", "../Services/Notification/Notification.Api/Notification.Api.csproj")
+    .WithReference(notificationDb)
+    .WithReference(rabbitMq)
+    .WaitFor(notificationDb)
+    .WaitFor(rabbitMq)
+    .WaitFor(mailpit)
+    .WithEnvironment("Smtp__Host", mailpitSmtp.Property(EndpointProperty.Host))
+    .WithEnvironment("Smtp__Port", mailpitSmtp.Property(EndpointProperty.Port))
+    .WithHttpHealthCheck("/health/ready");
+
 var user = builder.AddDotnetProject("user", "../Services/User/User.Api/User.Api.csproj")
     .WithReference(userDb)              // injects ConnectionStrings__UserDb
+    .WithReference(rabbitMq)            // publishes UserRegistered / UserContactChanged (D57)
     .WaitFor(userDb)                    // don't start until the database accepts connections
+    .WaitFor(rabbitMq)
+    // Notification's queue must exist before User publishes its first event (the admin, on a
+    // fresh database): RabbitMQ drops a message no queue is bound for. Same as Product → Order.
+    // Recovery: POST /api/users/republish (D57).
+    .WaitFor(notification)
     .WithEnvironment("Jwt__PrivateKeyPem", jwtPrivateKey)
     .WithEnvironment("Admin__Email", adminEmail)
     .WithEnvironment("Admin__Password", adminPassword)

@@ -94,6 +94,9 @@ An online store built as independently deployable microservices: users, product 
 | D54 | **Stripe webhooks arrive through the gateway** at the anonymous route `POST /api/payments/webhook` (signature-checked by Payment). Locally, the `stripe/stripe-cli` container (`stripe listen --events payment_intent.succeeded,payment_intent.payment_failed`) forwards them: in Aspire when Stripe parameters are set, in Compose with `--profile stripe` | Same path Stripe would use in production; nothing extra to run by hand |
 | D55 | **ClearCart is made idempotent in Redis**: it carries the OrderId, and the Lua script that subtracts the quantities also sets a `cart-cleared:{orderId}` marker (7-day TTL); a repeat finds the marker and does nothing. Cart uses `AddMessaging` without an outbox/inbox | Cart has no relational database for MassTransit's inbox; subtracting twice would remove items added during payment |
 | D56 | **A declined payment can't turn into a lost one.** On `PaymentFailed` the saga also sends `CancelPayment` (Stripe would let the card be retried on the same PaymentIntent), and Payment still reports a success that arrives after a failure, so the saga refunds it (late `PaymentSucceeded` in `Cancelled` → `RefundPayment`). Commands go to queue `payment-commands`, ClearCart to `cart-commands` | Money taken for a cancelled order is always given back |
+| D57 | **User events carry a contact `Version`** (`AppUser.ContactVersion`, +1 when name, email or phone changes; existing users start at 1). `UserContactChanged` carries the full state including Name (like D43). Registration, the admin seed and profile updates publish through the outbox in the same transaction as the change; an unchanged profile update publishes nothing. `[admin] POST /users/republish` sends `UserContactChanged` for every user (like D46). User waits for Notification at startup (like Product → Order) | Notification's projection can ignore stale events (§9.4); users from before Phase 2d can be backfilled; the projection can be rebuilt any time |
+| D58 | **SMS goes to the log in Phase 2.** `ISmsSender` stays; the dev sender writes the text to the log when the contact has a phone. Twilio comes later, without touching the consumers | No account or secret needed; nothing receives SMS locally anyway |
+| D59 | **Order emails have a plain-text and a simple HTML part**, built in C# (no template library); everything from outside is HTML-encoded. Sent over SMTP with MailKit (MIT); Mailpit (`axllent/mailpit`) in Aspire and Compose. `NotificationLog` has one row per (Kind, OrderId): checked before sending, added after; the email is sent before the commit, so delivery is at-least-once (a rare duplicate rather than a lost email) | Readable in Mailpit without a dependency; sending can't be part of a database transaction, and a lost email is worse than a duplicate |
 
 ---
 
@@ -171,9 +174,10 @@ Internal layout of each service: one project with folders (D15).
 POST /auth/register          POST /auth/login → { accessToken, refreshToken }
 POST /auth/refresh           POST /auth/logout
 GET  /users/me               PUT  /users/me
+POST /users/republish        # admin: republish every user's contact (D57)
 GET  /.well-known/jwks.json        GET /.well-known/openid-configuration
 ```
-**Publishes:** `UserRegistered`, `UserContactChanged`, `UserDeleted`
+**Publishes:** `UserRegistered`, `UserContactChanged` (with `Version`, D57); `UserDeleted` once accounts can be deleted (§14)
 **Consumes:** —
 
 ### 6.2 Product Service — Postgres
@@ -230,9 +234,9 @@ POST /payments/order/{orderId}/simulate   # fake gateway only (no Stripe key, D5
 ### 6.6 Notification Service — Postgres
 **Owns:** `UserContacts` projection, `NotificationLog` (for idempotency).
 **No public API.**
-**Consumes:** `UserRegistered`, `UserContactChanged`, `UserDeleted` (maintain projection); `OrderConfirmed`, `OrderCancelled`, `OrderShipped` (send email/SMS).
-**Missing contact:** if an order event arrives before the user's contact row exists, throw → MassTransit delayed redelivery (e.g. 5s, 30s, 2min) → error queue.
-**Senders:** behind interfaces (`IEmailSender`, `ISmsSender`); SMTP→Mailpit in dev, SendGrid/Twilio in prod.
+**Consumes:** `UserRegistered`, `UserContactChanged`, `UserDeleted` (maintain projection; newest `Version` wins, a delete erases the details); `OrderConfirmed`, `OrderCancelled` (send email, plus SMS if a phone is known); `OrderShipped` once shipping exists.
+**Missing contact:** if an order event arrives before the user's contact row exists, throw → MassTransit delayed redelivery (5s, 30s, 2min) → error queue. A deleted user gets nothing.
+**Senders:** behind interfaces (`IEmailSender`, `ISmsSender`); SMTP (MailKit) → Mailpit in dev, SMS to the log (D58); SendGrid/Twilio in prod. Emails: D59.
 
 ### 6.7 Gateway — YARP
 Routes `/api/{auth,users,products,categories,cart,orders,payments}/**` to services (D37; `POST /api/payments/webhook` needs no token, D54); validates JWT (D36); rate-limits auth endpoints and checkout (D38); does not route `/internal/**`; propagates trace context.
@@ -288,9 +292,9 @@ All messages are C# `record`s. Every message includes `MessageId` metadata via M
 **Events**
 | Message | Publisher | Fields |
 |---|---|---|
-| `UserRegistered` | User | UserId, Email, Phone?, Name |
-| `UserContactChanged` | User | UserId, Email, Phone? |
-| `UserDeleted` | User | UserId |
+| `UserRegistered` | User | UserId, Email, Phone?, Name, Version (D57) |
+| `UserContactChanged` | User | UserId, Email, Phone?, Name, Version (full state, D57) |
+| `UserDeleted` | User | UserId, Version |
 | `ProductCreated` | Product | ProductId, Name, PriceCents, Currency, Version |
 | `ProductUpdated` | Product | ProductId, Name, PriceCents, Currency, Version (full state, D43) |
 | `ProductDeleted` | Product | ProductId, Version |
@@ -369,4 +373,6 @@ GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s
 
 - **Deployment target:** public VPS running k3s (leaning) vs. local Kubernetes + recorded demo. Decide at Phase 4 after measuring real RAM usage.
 - **Concurrent checkouts:** should a user be blocked from starting a second checkout while one is pending? Decide in Phase 2.
-- **Changing email in `PUT /users/me`:** not supported yet (only name/phone). Needs a uniqueness check and probably re-verification; it will publish `UserContactChanged` in Phase 2.
+- **Changing email in `PUT /users/me`:** not supported yet (only name/phone). Needs a uniqueness check and probably re-verification; it would publish `UserContactChanged` like a name/phone change (D57).
+- **Deleting an account:** no endpoint yet. `UserDeleted` (with `Version`) is defined and Notification already handles it (erases the contact); User would publish it, and other services' data for that user needs a decision (keep orders, anonymise?).
+- **`OrderShipped`:** no shipping step exists yet; Notification will send a "shipped" email once Order publishes it.

@@ -1,13 +1,16 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using ShopScale.Testing;
 using Testcontainers.PostgreSql;
 
 namespace ShopScale.User.Tests;
 
 /// <summary>
 /// Boots the real User.Api in memory (WebApplicationFactory) against a throwaway
-/// Postgres container (Testcontainers). Shared by all tests in a class via IClassFixture.
+/// Postgres container (Testcontainers), with RabbitMQ replaced by MassTransit's in-memory test
+/// harness. Shared by all tests in a class via IClassFixture.
 /// </summary>
 public class UserApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -28,6 +31,8 @@ public class UserApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Jwt:PrivateKeyPem", _privateKeyPem);
         builder.UseSetting("Admin:Email", AdminEmail);
         builder.UseSetting("Admin:Password", AdminPassword);
+        builder.UseSetting("ConnectionStrings:RabbitMq", "amqp://unused:unused@localhost:5672");
+        builder.ConfigureTestServices(services => services.AddShopScaleTestHarness());
     }
 
     public new async Task DisposeAsync()

@@ -1,3 +1,4 @@
+using MassTransit;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -10,7 +11,7 @@ namespace ShopScale.User.Api.Controllers;
 [ApiController]
 [Route("users")]
 [Authorize] // every action needs a valid access token
-public class UsersController(UserManager<AppUser> userManager) : ControllerBase
+public class UsersController(UserManager<AppUser> userManager, IPublishEndpoint publisher) : ControllerBase
 {
     [HttpGet("me")]
     [ProducesResponseType<UserResponse>(StatusCodes.Status200OK)]
@@ -25,18 +26,27 @@ public class UsersController(UserManager<AppUser> userManager) : ControllerBase
 
     [HttpPut("me")]
     [ProducesResponseType<UserResponse>(StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateMe(UpdateProfileRequest request)
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateMe(UpdateProfileRequest request, CancellationToken ct)
     {
         var user = await FindCurrentUserAsync();
         if (user is null)
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "User not found.");
 
-        user.Name = request.Name;
-        user.PhoneNumber = request.Phone;
+        // Nothing changed: no new version, no event.
+        if (!user.TryChangeContact(request.Name, request.Phone))
+            return Ok(await ToResponseAsync(user));
 
+        // Publishing adds the event to the outbox in this DbContext; UpdateAsync's save stores it
+        // together with the user (D44). Identity checks the user's ConcurrencyStamp, so of two
+        // updates racing from the same version, the second fails instead of reusing the version.
+        await publisher.Publish(UserEvents.ContactChanged(user), ct);
         var result = await userManager.UpdateAsync(user);
         if (!result.Succeeded)
         {
+            if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.ConcurrencyFailure)))
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: "The profile was changed at the same time. Try again.");
+
             foreach (var error in result.Errors)
                 ModelState.AddModelError(error.Code, error.Description);
             return ValidationProblem(ModelState);

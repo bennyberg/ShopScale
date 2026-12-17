@@ -1,7 +1,9 @@
+using MassTransit;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using ShopScale.User.Api.Auth;
 using ShopScale.User.Api.Contracts;
+using ShopScale.User.Api.Data;
 using ShopScale.User.Api.Domain;
 
 namespace ShopScale.User.Api.Controllers;
@@ -12,12 +14,14 @@ public class AuthController(
     UserManager<AppUser> userManager,
     SignInManager<AppUser> signInManager,
     TokenService tokenService,
-    RefreshTokenService refreshTokens) : ControllerBase
+    RefreshTokenService refreshTokens,
+    UserDbContext db,
+    IPublishEndpoint publisher) : ControllerBase
 {
     [HttpPost("register")]
     [ProducesResponseType<UserResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> Register(RegisterRequest request)
+    public async Task<IActionResult> Register(RegisterRequest request, CancellationToken ct)
     {
         var user = new AppUser
         {
@@ -27,6 +31,10 @@ public class AuthController(
             Name = request.Name,
             PhoneNumber = request.Phone,
         };
+
+        // UserManager saves after each call. One transaction around them all means the user, its
+        // role and the UserRegistered event (in the outbox) are stored together or not at all.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
         var result = await userManager.CreateAsync(user, request.Password);
         if (!result.Succeeded)
@@ -41,6 +49,9 @@ public class AuthController(
         }
 
         await userManager.AddToRoleAsync(user, Roles.Customer);
+        await publisher.Publish(UserEvents.Registered(user), ct);
+        await db.SaveChangesAsync(ct); // writes the event to the outbox
+        await transaction.CommitAsync(ct);
 
         var response = new UserResponse(user.Id, user.Email, user.Name, user.PhoneNumber, [Roles.Customer]);
         return Created("/users/me", response);
