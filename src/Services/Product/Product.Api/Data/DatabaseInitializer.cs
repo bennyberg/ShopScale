@@ -1,3 +1,4 @@
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using ShopScale.ProductService.Domain;
 
@@ -17,6 +18,12 @@ public static class DatabaseInitializer
 
         var catalog = SampleCatalog.Create(TimeProvider.System.GetUtcNow());
         db.Products.AddRange(catalog);
+
+        // Seeded products are announced like any other, so Order's price catalog fills up too.
+        var publisher = scope.ServiceProvider.GetRequiredService<IPublishEndpoint>();
+        foreach (var product in catalog)
+            await publisher.Publish(ProductEvents.Created(product));
+
         await db.SaveChangesAsync();
         logger.LogInformation("Seeded sample catalog with {ProductCount} products", catalog.Count);
     }

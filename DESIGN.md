@@ -70,7 +70,7 @@ An online store built as independently deployable microservices: users, product 
 | D30 | **Cart stores only `productId → qty`**; the frontend gets names/prices from Product's batch lookup `GET /products?ids=a,b,c` (≤ 100 ids). Cart accepts any product id; Order rejects unknown/deleted products at checkout | Keeps §9.6 (no Cart → Product call); Cart keeps working when Product is down |
 | D31 | `POST /cart/items` **adds** to the existing quantity; `PATCH` sets it. Limits: **50 lines, 99 per line** (configurable). Check-and-write runs as a **Redis Lua script** (atomic) | Matches "add to cart" twice; parallel requests can't exceed limits |
 | D32 | `/internal/**` endpoints: not routed by the gateway **and** require an `X-Internal-Api-Key` header (shared secret from config, constant-time compare, fail closed if unset) | Defense in depth; simple to explain |
-| D33 | **Phase 1 only:** Order prices checkout lines with one call to Product's batch lookup, behind `IProductPriceSource`. Phase 2 swaps the implementation for the `ProductCatalog` projection (D7) | Documented, temporary exception to §9.6; checkout code doesn't change when it ends |
+| D33 | ~~**Phase 1 only:** Order prices checkout lines with one call to Product's batch lookup, behind `IProductPriceSource`. Phase 2 swaps the implementation for the `ProductCatalog` projection (D7) | Documented, temporary exception to §9.6; checkout code doesn't change when it ends~~ **Retired in Phase 2 by D43.** |
 | D34 | **Idempotency-Key stored on the order**, unique per `(UserId, IdempotencyKey)`; a repeat returns the original order (202). The unique index settles parallel duplicates | Checkout has no body to compare; the database is the source of truth |
 | D35 | **Order status rules live on the `Order` entity**: customer cancels only `Submitted`/`AwaitingPayment` (repeat cancel is a no-op), admin moves only `Confirmed → Shipped → Delivered`; invalid changes → 409; xmin concurrency token | One place for the rules; final rules from day one, unit-tested |
 | D36 | **Gateway validates JWTs too** (same `AddJwtAuthentication()`): requires a token on `/api/users`, `/api/cart`, `/api/orders`; rejects any invalid token with 401 even on public routes, except `/api/auth/*` (clients refresh with a stale token). Services keep validating; admin checks stay in services | Bad tokens stop at the edge; defense in depth |
@@ -80,6 +80,10 @@ An online store built as independently deployable microservices: users, product 
 | D40 | **One hand-written multi-stage Dockerfile per service**: restore (cached) → publish in `sdk:10.0` → run on `aspnet:10.0-noble-chiseled` (no shell, non-root uid 1654, port 8080) | Small, locked-down images; each service builds and ships on its own |
 | D41 | **Secrets as files** in `/run/secrets` (Compose secrets now, K8s Secret volumes later), read by ASP.NET's key-per-file configuration in ServiceDefaults (`ConnectionStrings__UserDb` → `ConnectionStrings:UserDb`); `deploy/compose/init-secrets.sh` generates them (gitignored) | Not visible in `docker inspect`; multi-line PEM needs no escaping; same mechanism in K8s |
 | D42 | **One Postgres server, one database + one login per service**, created by an init script; `CONNECT` revoked from `PUBLIC`, so a service can't open another's database. Redis requires a password | Real isolation for database-per-service at modest RAM cost |
+| D43 | **Full-state `ProductUpdated`** replaces `ProductPriceChanged`: every product change (name, price, currency) publishes the whole state with its `Version`. Order's `ProductCatalog` projection applies an event only if it is newer; a `ProductDeleted` for an unknown product leaves a tombstone so a late `ProductCreated` can't bring it back | One event type to handle; renames reach the projection; order-independent and idempotent |
+| D44 | **Opt-in messaging helper in ServiceDefaults**: `AddMessaging<TBuilder, TDbContext>("service", bus => ...)` sets up RabbitMQ, the EF Core outbox (`UseBusOutbox`, so controllers publish through it too) and inbox on every consumer, retries (3 immediate, then 5 s / 30 s / 2 min delayed redelivery, then `_error`), kebab-case queue names prefixed with the service, and tracing/metrics. Services without messaging don't call it | §9 rules live in one place; each service adds only its consumers |
+| D45 | **RabbitMQ delayed-message-exchange plugin** for delayed redelivery and saga timeouts, via the `masstransit/rabbitmq` image (RabbitMQ 4.3 with the plugin and management UI enabled) in Aspire and Compose | No separate scheduler (Quartz/Hangfire) to run |
+| D46 | **`[admin] POST /products/republish`** republishes every product's current state (`ProductUpdated`, or `ProductDeleted`) in batches. Under `/products` instead of §6.2's original `/admin/republish-catalog`, so the gateway's existing route covers it (D37). Used to bootstrap a new or rebuilt projection, and to recover events dropped on a fresh install (RabbitMQ drops a message no queue is bound for; Product therefore starts after Order) | Safe to run any time: consumers ignore versions they already have |
 
 ---
 
@@ -169,9 +173,9 @@ GET  /products?category=&search=&ids=&page=&pageSize=     GET /products/{id}
 GET  /categories                           [admin] POST /categories   DELETE /categories/{id}
 [admin] POST /products   PUT /products/{id}   DELETE /products/{id}
 [admin] PUT  /products/{id}/stock
-[admin] POST /admin/republish-catalog      # republishes all products (projection bootstrap)
+[admin] POST /products/republish           # republishes all products (projection bootstrap, D46)
 ```
-**Publishes:** `ProductCreated`, `ProductPriceChanged`, `ProductDeleted` (each with a monotonically increasing `Version`)
+**Publishes:** `ProductCreated`, `ProductUpdated` (full state, D43), `ProductDeleted` (each with a monotonically increasing `Version`)
 **Consumes (commands):** `ReserveStock`, `ReleaseStock`, `CommitStock`
 **Stock rules:**
 - `ReserveStock`: all-or-nothing. If every item is available → `Available -= qty`, `Reserved += qty`, save reservation, reply `StockReserved`; else reply `StockReservationFailed` with failing items. Duplicate for same OrderId → re-send the original reply, no change.
@@ -198,10 +202,10 @@ POST /orders/{id}/cancel          # only allowed before payment succeeds
 [admin] PATCH /orders/{id}/status # Shipped, Delivered
 ```
 **Checkout:** fetch cart from Cart service (internal endpoint), price each line from the local `ProductCatalog` projection (reject unknown/deleted products), snapshot lines into the order, start the saga.
-Phase 1: prices come from Product's batch lookup (D33) and the order stays `Submitted`. Errors: empty cart, unavailable products or mixed currencies → 422; Cart/Product unreachable → 503. Idempotency: D34. Status rules: D35.
-**Projection table `ProductCatalog`:** `ProductId, Name, PriceCents, Currency, Version, IsDeleted`. Apply an event only if `event.Version > stored.Version`.
+Until the saga exists (Phase 2b) the order stays `Submitted`. Errors: empty cart, unavailable products or mixed currencies → 422; Cart unreachable → 503. Checkout doesn't need Product to be up. Idempotency: D34. Status rules: D35.
+**Projection table `ProductCatalog`:** `ProductId, Name, PriceCents, Currency, Version, IsDeleted`. Apply an event only if `event.Version > stored.Version`; a delete for an unknown product is stored as a tombstone (D43).
 **Publishes:** `OrderConfirmed`, `OrderCancelled`, `OrderShipped`
-**Consumes:** `ProductCreated`, `ProductPriceChanged`, `ProductDeleted`, saga replies (§7)
+**Consumes:** `ProductCreated`, `ProductUpdated`, `ProductDeleted`, saga replies (§7)
 
 ### 6.5 Payment Service — Postgres
 **Owns:** payment records (`OrderId, PaymentIntentId, ClientSecret, Status`), processed Stripe event IDs.
@@ -275,7 +279,7 @@ All messages are C# `record`s. Every message includes `MessageId` metadata via M
 | `UserContactChanged` | User | UserId, Email, Phone? |
 | `UserDeleted` | User | UserId |
 | `ProductCreated` | Product | ProductId, Name, PriceCents, Currency, Version |
-| `ProductPriceChanged` | Product | ProductId, PriceCents, Currency, Version |
+| `ProductUpdated` | Product | ProductId, Name, PriceCents, Currency, Version (full state, D43) |
 | `ProductDeleted` | Product | ProductId, Version |
 | `OrderConfirmed` | Order | OrderId, UserId, TotalCents, Currency, Items[ProductId, Name, Qty, UnitPriceCents] |
 | `OrderCancelled` | Order | OrderId, UserId, Reason |
@@ -292,7 +296,7 @@ All messages are C# `record`s. Every message includes `MessageId` metadata via M
 3. **Retries:** immediate retries for transient errors, then delayed redelivery, then the `_error` queue. No infinite retries.
 4. **Versioned projections:** ignore events whose `Version` is ≤ the stored version.
 5. **Timeouts:** every saga wait state that depends on an external actor has a scheduled timeout.
-6. **No synchronous call chains:** the only service-to-service HTTP call is Order → Cart at checkout. (Temporary Phase 1 exception: Order → Product for prices, D33.)
+6. **No synchronous call chains:** the only service-to-service HTTP call is Order → Cart at checkout.
 
 ---
 

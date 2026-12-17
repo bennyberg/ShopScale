@@ -20,6 +20,9 @@ builder.Services.AddDbContext<ProductDbContext>(options =>
 builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
 builder.Services.AddHealthChecks().AddDbContextCheck<ProductDbContext>("database");
 
+// RabbitMQ + outbox (ServiceDefaults). Product only publishes in this step; no consumers yet.
+builder.AddMessaging<WebApplicationBuilder, ProductDbContext>("product");
+
 var app = builder.Build();
 
 app.UseServiceDefaults();   // request logging + /health/live and /health/ready

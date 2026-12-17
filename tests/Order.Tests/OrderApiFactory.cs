@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using MassTransit;
 using ShopScale.OrderService.Checkout;
 using ShopScale.Testing;
 using Testcontainers.PostgreSql;
@@ -9,9 +10,9 @@ using Testcontainers.PostgreSql;
 namespace ShopScale.Order.Tests;
 
 /// <summary>
-/// Runs Order.Api in memory against a throwaway Postgres. Cart and Product are replaced by
-/// in-memory fakes, so these tests check Order's own logic; the real HTTP calls are checked
-/// end to end through the AppHost.
+/// Runs Order.Api in memory against a throwaway Postgres. Cart is replaced by an in-memory fake;
+/// RabbitMQ by MassTransit's in-memory test harness. Prices come from the real ProductCatalog
+/// table: <see cref="TestCatalog"/> writes rows into it, or tests publish Product events.
 /// </summary>
 public class OrderApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -19,7 +20,9 @@ public class OrderApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public TestJwt Jwt { get; } = new();
     public FakeCart Cart { get; } = new();
-    public FakePrices Prices { get; } = new();
+    public TestCatalog Prices { get; }
+
+    public OrderApiFactory() => Prices = new TestCatalog(() => Services);
 
     public async Task InitializeAsync() => await _postgres.StartAsync();
 
@@ -28,13 +31,15 @@ public class OrderApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseEnvironment("Development"); // applies migrations at startup
         builder.UseSetting("ConnectionStrings:OrderDb", _postgres.GetConnectionString());
         builder.UseSetting("Auth:Authority", TestJwt.Authority);
+        // Required by AddMessaging, never connected to: the test harness replaces the transport.
+        builder.UseSetting("ConnectionStrings:RabbitMq", "amqp://unused:unused@localhost:5672");
 
         builder.ConfigureTestServices(services =>
         {
             Jwt.ConfigureJwtBearer(services);
-            // Registered last, so these win over the typed HttpClients from Program.cs.
+            services.AddShopScaleTestHarness();
+            // Registered last, so it wins over the typed HttpClient from Program.cs.
             services.AddSingleton<ICartClient>(Cart);
-            services.AddSingleton<IProductPriceSource>(Prices);
         });
     }
 

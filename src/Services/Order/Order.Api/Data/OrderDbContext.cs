@@ -1,4 +1,6 @@
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
+using ShopScale.OrderService.Catalog;
 using ShopScale.OrderService.Domain;
 
 namespace ShopScale.OrderService.Data;
@@ -6,9 +8,25 @@ namespace ShopScale.OrderService.Data;
 public class OrderDbContext(DbContextOptions<OrderDbContext> options) : DbContext(options)
 {
     public DbSet<Order> Orders => Set<Order>();
+    public DbSet<ProductCatalogEntry> ProductCatalog => Set<ProductCatalogEntry>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
+        // MassTransit's transactional outbox + inbox tables (D44).
+        builder.AddInboxStateEntity();
+        builder.AddOutboxMessageEntity();
+        builder.AddOutboxStateEntity();
+
+        builder.Entity<ProductCatalogEntry>(p =>
+        {
+            p.ToTable("ProductCatalog");
+            p.HasKey(x => x.ProductId);
+            p.Property(x => x.ProductId).ValueGeneratedNever(); // Product's id, not ours
+            p.Property(x => x.Name).HasMaxLength(200);
+            p.Property(x => x.Currency).HasMaxLength(3).IsFixedLength();
+            p.Property(x => x.RowVersion).IsRowVersion();
+        });
+
         builder.Entity<Order>(o =>
         {
             o.Property(x => x.Status).HasConversion<string>().HasMaxLength(20); // readable in the DB

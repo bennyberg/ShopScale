@@ -43,3 +43,7 @@ Content-Type: application/json
 ### [admin] Soft-delete a product
 DELETE {{base}}/products/00000000-0000-0000-0000-000000000000
 Authorization: Bearer {{adminToken}}
+
+### [admin] Republish every product's current state (fills Order's price catalog, D46)
+POST {{base}}/products/republish
+Authorization: Bearer {{adminToken}}

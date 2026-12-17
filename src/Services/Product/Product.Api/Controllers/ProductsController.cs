@@ -1,6 +1,8 @@
+using MassTransit;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using ShopScale.Contracts.Products;
 using ShopScale.ProductService.Contracts;
 using ShopScale.ProductService.Data;
 using ShopScale.ProductService.Domain;
@@ -10,7 +12,7 @@ namespace ShopScale.ProductService.Controllers;
 
 [ApiController]
 [Route("products")]
-public class ProductsController(ProductDbContext db, TimeProvider clock) : ControllerBase
+public class ProductsController(ProductDbContext db, TimeProvider clock, IPublishEndpoint publisher) : ControllerBase
 {
     // ---------- Public catalog ----------
 
@@ -78,6 +80,8 @@ public class ProductsController(ProductDbContext db, TimeProvider clock) : Contr
         };
 
         db.Products.Add(product);
+        // Goes into the outbox table and is saved with the product in one transaction (D44).
+        await publisher.Publish(ProductEvents.Created(product), ct);
         await db.SaveChangesAsync(ct);
 
         return CreatedAtAction(nameof(Get), new { id = product.Id }, product.ToResponse());
@@ -107,6 +111,7 @@ public class ProductsController(ProductDbContext db, TimeProvider clock) : Contr
         product.Version++;
         product.UpdatedAt = clock.GetUtcNow();
 
+        await publisher.Publish(ProductEvents.Updated(product), ct);
         await db.SaveChangesAsync(ct);
         return Ok(product.ToResponse());
     }
@@ -125,6 +130,7 @@ public class ProductsController(ProductDbContext db, TimeProvider clock) : Contr
             product.IsDeleted = true;
             product.Version++;
             product.UpdatedAt = clock.GetUtcNow();
+            await publisher.Publish(new ProductDeleted(product.Id, product.Version), ct);
             await db.SaveChangesAsync(ct);
         }
 

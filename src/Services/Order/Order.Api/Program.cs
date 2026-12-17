@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using OpenTelemetry.Trace;
+using ShopScale.OrderService.Catalog;
 using ShopScale.OrderService.Checkout;
 using ShopScale.OrderService.Data;
 
@@ -21,11 +22,16 @@ builder.Services.AddDbContext<OrderDbContext>(options =>
 builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
 builder.Services.AddHealthChecks().AddDbContextCheck<OrderDbContext>("database");
 
-// Outgoing calls. "http://cart" / "http://product" are logical names: service discovery
-// turns them into real URLs (Aspire injects them; appsettings.Development.json has fallbacks).
+// RabbitMQ + outbox/inbox (ServiceDefaults). Product's events keep the local price catalog
+// up to date (queue "order-product-catalog").
+builder.AddMessaging<WebApplicationBuilder, OrderDbContext>("order", bus =>
+    bus.AddConsumer<ProductCatalogConsumer>());
+
+// The one remaining sync call (§9.6). "http://cart" is a logical name: service discovery
+// turns it into a real URL (Aspire injects it; appsettings.Development.json has a fallback).
 builder.Services.Configure<InternalApiOptions>(builder.Configuration.GetSection(InternalApiOptions.SectionName));
 builder.Services.AddHttpClient<ICartClient, HttpCartClient>(http => http.BaseAddress = new Uri("http://cart"));
-builder.Services.AddHttpClient<IProductPriceSource, HttpProductPriceSource>(http => http.BaseAddress = new Uri("http://product"));
+builder.Services.AddScoped<IProductPriceSource, ProjectionPriceSource>();
 builder.Services.AddScoped<CheckoutService>();
 
 var app = builder.Build();

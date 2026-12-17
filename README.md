@@ -3,10 +3,12 @@
 An e-commerce platform built as .NET 10 microservices: a portfolio project.
 Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
-**Status:** Phase 1 complete. Done: User service (register, login, RS256 JWT + JWKS, refresh tokens),
-Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout, order
-history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
-Next: Phase 2 (RabbitMQ, checkout saga, payments, notifications).
+**Status:** Phase 1 complete; Phase 2 in progress. Done: User service (register, login, RS256 JWT + JWKS, refresh
+tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
+order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
+Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
+keeps its own price catalog from them, so checkout no longer calls Product.
+Next: the checkout saga with stock reservation, then payments and notifications.
 
 ## Prerequisites
 
@@ -32,7 +34,7 @@ Start:
 ASPIRE_ALLOW_UNSECURED_TRANSPORT=true dotnet run --project src/AppHost --launch-profile http
 ```
 
-The console prints a dashboard link (logs, traces, metrics, pgAdmin).
+The console prints a dashboard link (logs, traces, metrics, pgAdmin, RabbitMQ management UI).
 
 **Clients use the gateway:** http://localhost:5080/api/... (e.g. `/api/auth/login`, `/api/products`,
 `/api/cart`, `/api/orders/checkout`). It checks tokens, applies rate limits and never exposes `/internal/**`.
@@ -48,7 +50,11 @@ The services' own ports below are for development and debugging only.
 In Development, Product starts with a sample catalog. Admin endpoints need an access token from
 logging in as the admin account configured above.
 
-Stop with Ctrl+C. The Postgres container keeps running between runs (its data is kept in a Docker volume).
+Stop with Ctrl+C. The Postgres, Redis and RabbitMQ containers keep running between runs (data in Docker volumes).
+
+**Upgrading a database created before Phase 2:** its products were seeded before any events existed, so Order's
+price catalog starts empty and checkout answers 422. Fill it once as admin: `POST /api/products/republish`
+(also in [Product.Api.http](src/Services/Product/Product.Api/Product.Api.http)).
 
 ## Run the whole system with Docker Compose
 
@@ -64,9 +70,12 @@ docker compose -f deploy/compose/docker-compose.yml up --build -d
 - Logs: `docker compose -f deploy/compose/docker-compose.yml logs -f gateway` (JSON lines)
 - Stop: `docker compose -f deploy/compose/docker-compose.yml down` (add `-v` to delete the data)
 - Change the port or admin email: copy `deploy/compose/.env.example` to `.env`
+- Upgrading a stack created before Phase 2: run `init-secrets.sh` again (it only adds the new RabbitMQ secrets),
+  `up --build -d`, then republish the catalog once as admin, as described above
 
 ## Tests
 
 ```bash
-dotnet test   # needs Docker: integration tests start a throwaway Postgres with Testcontainers
+dotnet test   # needs Docker: integration tests start a throwaway Postgres with Testcontainers;
+              # RabbitMQ is replaced by MassTransit's in-memory test harness
 ```

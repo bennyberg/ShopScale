@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
+using ShopScale.OrderService.Catalog;
 using ShopScale.OrderService.Checkout;
+using ShopScale.OrderService.Data;
 
 namespace ShopScale.Order.Tests;
 
@@ -17,21 +20,30 @@ public class FakeCart : ICartClient
             : Task.FromResult(_carts.GetValueOrDefault(userId) ?? []);
 }
 
-/// <summary>In-memory catalog: only products added here "exist".</summary>
-public class FakePrices : IProductPriceSource
+/// <summary>
+/// Puts products straight into Order's ProductCatalog table, so checkout tests can set prices
+/// without going through events. The event path itself is tested in ProductCatalogTests.
+/// </summary>
+public class TestCatalog(Func<IServiceProvider> services)
 {
-    private readonly ConcurrentDictionary<Guid, ProductPrice> _products = new();
-
     public Guid Add(string name, long priceCents, string currency = "USD")
     {
         var id = Guid.NewGuid();
-        _products[id] = new ProductPrice(id, name, priceCents, currency);
+        Use(db => db.ProductCatalog.Add(ProductCatalogEntry.Live(id, name, priceCents, currency, version: 1, DateTimeOffset.UtcNow)));
         return id;
     }
 
-    public void SetPrice(Guid id, long priceCents) => _products[id] = _products[id] with { PriceCents = priceCents };
+    public void SetPrice(Guid id, long priceCents) => Use(db =>
+    {
+        var entry = db.ProductCatalog.Find(id)!;
+        entry.TryApplyState(entry.Name, priceCents, entry.Currency, entry.Version + 1, DateTimeOffset.UtcNow);
+    });
 
-    public Task<IReadOnlyDictionary<Guid, ProductPrice>> GetPricesAsync(IReadOnlyCollection<Guid> productIds, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<Guid, ProductPrice>>(
-            productIds.Where(_products.ContainsKey).ToDictionary(id => id, id => _products[id]));
+    private void Use(Action<OrderDbContext> change)
+    {
+        using var scope = services().CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
+        change(db);
+        db.SaveChanges();
+    }
 }
