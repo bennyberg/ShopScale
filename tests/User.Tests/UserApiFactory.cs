@@ -13,6 +13,9 @@ public class UserApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17").Build();
 
+    public const string AdminEmail = "admin@shopscale.test";
+    public const string AdminPassword = "Adm1n-Passw0rd!";
+
     private readonly string _privateKeyPem = RSA.Create(2048).ExportPkcs8PrivateKeyPem();
 
     public async Task InitializeAsync() => await _postgres.StartAsync();
@@ -23,6 +26,8 @@ public class UserApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseEnvironment("Development");
         builder.UseSetting("ConnectionStrings:UserDb", _postgres.GetConnectionString());
         builder.UseSetting("Jwt:PrivateKeyPem", _privateKeyPem);
+        builder.UseSetting("Admin:Email", AdminEmail);
+        builder.UseSetting("Admin:Password", AdminPassword);
     }
 
     public new async Task DisposeAsync()
