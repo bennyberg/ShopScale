@@ -27,6 +27,7 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();   // the gateway's own 401/404s get a ProblemDetails body
 
 app.UseAuthentication();
+app.UseRequestContextTelemetry(); // UserId (and OrderId from the route) on logs and spans (D60)
 app.Use(RejectInvalidTokens);
 app.UseAuthorization();     // routes with AuthorizationPolicy "default" need a valid token
 app.UseRateLimiter();       // after authentication, so the checkout limit can use the user id

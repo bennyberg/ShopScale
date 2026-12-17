@@ -24,6 +24,7 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options) : DbCo
             p.Property(x => x.Provider).HasMaxLength(10);
             p.Property(x => x.ProviderPaymentId).HasMaxLength(255);
             p.Property(x => x.ClientSecret).HasMaxLength(255);
+            p.Property(x => x.CheckoutTraceParent).HasMaxLength(64);
             p.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
             p.Property(x => x.FailureReason).HasMaxLength(500);
             p.Property(x => x.RowVersion).IsRowVersion();

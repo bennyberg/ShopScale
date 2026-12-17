@@ -50,6 +50,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 
 app.UseAuthentication();
+app.UseRequestContextTelemetry(); // UserId (and OrderId from the route) on logs and spans (D60)
 app.UseAuthorization();
 app.MapControllers();
 

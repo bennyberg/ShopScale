@@ -67,10 +67,11 @@ public static class Extensions
         var serviceName = config["OTEL_SERVICE_NAME"] ?? builder.Environment.ApplicationName;
         var isDevelopment = builder.Environment.IsDevelopment();
 
-        builder.Services.AddSerilog(logger =>
+        builder.Services.AddSerilog((services, logger) =>
         {
             logger
                 .ReadFrom.Configuration(config) // "Serilog" section in appsettings.json: minimum levels
+                .ReadFrom.Services(services)    // extra sinks registered as ILogEventSink (tests use this)
                 // AddAuthentication() registers ASP.NET Data Protection, which warns at startup that its
                 // keys aren't persisted. No ShopScale service uses it (no cookies, no protected payloads),
                 // so only real errors from it are logged.

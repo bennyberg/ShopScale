@@ -1,0 +1,19 @@
+# Grafana Tempo, single process (DESIGN.md D60): stores traces on a local volume.
+# Grafana searches them with TraceQL, e.g. { span.order.id = "<OrderId>" }.
+server:
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc: { endpoint: 0.0.0.0:4317 }
+
+storage:
+  trace:
+    backend: local
+    local: { path: /var/tempo/traces }
+    wal: { path: /var/tempo/wal }
+
+
+# Traces are kept for Tempo's default of 14 days (Tempo 3: backend_worker.compaction.block_retention).

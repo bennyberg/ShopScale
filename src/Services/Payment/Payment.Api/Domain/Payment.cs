@@ -29,14 +29,21 @@ public class Payment
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
+    /// <summary>
+    /// The checkout's trace context (W3C traceparent) when the payment was created. The outcome
+    /// arrives later in a trace of its own; it links back to this one (D61).
+    /// </summary>
+    public string? CheckoutTraceParent { get; private set; }
+
     /// <summary>Concurrency token (Postgres xmin): a webhook and a cancel can't both win.</summary>
     public uint RowVersion { get; private set; }
 
     public static Payment Create(Guid orderId, Guid userId, long amountCents, string currency,
-        string provider, string providerPaymentId, string clientSecret, DateTimeOffset now) => new()
+        string provider, string providerPaymentId, string clientSecret, DateTimeOffset now, string? checkoutTraceParent = null) => new()
     {
         OrderId = orderId, UserId = userId, AmountCents = amountCents, Currency = currency,
         Provider = provider, ProviderPaymentId = providerPaymentId, ClientSecret = clientSecret,
+        CheckoutTraceParent = checkoutTraceParent,
         Status = PaymentStatus.Pending, CreatedAt = now, UpdatedAt = now,
     };
 

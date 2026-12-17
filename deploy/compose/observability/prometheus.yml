@@ -1,0 +1,16 @@
+# Prometheus (DESIGN.md D60): the services' metrics arrive over OTLP from the collector
+# (--web.enable-otlp-receiver). Each metric gets job="<service.name>", e.g. job="order".
+global:
+  scrape_interval: 15s
+
+otlp:
+  # Also turn these resource attributes into labels.
+  promote_resource_attributes: [service.name, service.instance.id]
+
+storage:
+  tsdb:
+    # OTLP pushes can arrive slightly out of order (batching); accept them.
+    out_of_order_time_window: 30m
+
+# Nothing is scraped yet; Phase 3b adds RabbitMQ's metrics (queue depth).
+scrape_configs: []

@@ -8,6 +8,7 @@ using ShopScale.OrderService.Checkout;
 using ShopScale.OrderService.Contracts;
 using ShopScale.OrderService.Data;
 using ShopScale.OrderService.Domain;
+using ShopScale.Testing;
 
 namespace ShopScale.Order.Tests;
 
@@ -208,6 +209,22 @@ public class OrderApiTests(OrderApiFactory factory) : IClassFixture<OrderApiFact
         var response = await client.PostAsync($"/orders/{orderId}/cancel", null);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Request_spans_carry_the_user_and_the_order()
+    {
+        using var spans = new SpanCapture("Microsoft.AspNetCore");
+        var (customer, userId) = NewUserWithCart();
+
+        var orderId = await CheckoutIdAsync(customer);
+        await customer.GetAsync($"/orders/{orderId}");
+
+        // Checkout tags its span once the order exists; GET /orders/{orderId} gets it from the route.
+        var checkout = await spans.WithTagAsync("order.id", orderId.ToString(), s => s.GetTagItem("http.request.method") as string == "POST");
+        var get = await spans.WithTagAsync("order.id", orderId.ToString(), s => s.GetTagItem("http.request.method") as string == "GET");
+        Assert.Equal(userId.ToString(), checkout.GetTagItem("user.id"));
+        Assert.Equal(userId.ToString(), get.GetTagItem("user.id"));
     }
 
     [Fact]

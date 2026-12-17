@@ -37,6 +37,8 @@ public class NotificationApiFactory : WebApplicationFactory<Program>, IAsyncLife
             services.AddShopScaleTestHarness();
             services.AddSingleton<IEmailSender>(Emails);
             services.AddSingleton<ISmsSender>(Texts);
+            // Joins the app's real Serilog pipeline (ReadFrom.Services in ServiceDefaults).
+            services.AddSingleton<Serilog.Core.ILogEventSink, LogCapture>();
         });
     }
 

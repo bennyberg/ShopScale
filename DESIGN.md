@@ -97,6 +97,8 @@ An online store built as independently deployable microservices: users, product 
 | D57 | **User events carry a contact `Version`** (`AppUser.ContactVersion`, +1 when name, email or phone changes; existing users start at 1). `UserContactChanged` carries the full state including Name (like D43). Registration, the admin seed and profile updates publish through the outbox in the same transaction as the change; an unchanged profile update publishes nothing. `[admin] POST /users/republish` sends `UserContactChanged` for every user (like D46). User waits for Notification at startup (like Product → Order) | Notification's projection can ignore stale events (§9.4); users from before Phase 2d can be backfilled; the projection can be rebuilt any time |
 | D58 | **SMS goes to the log in Phase 2.** `ISmsSender` stays; the dev sender writes the text to the log when the contact has a phone. Twilio comes later, without touching the consumers | No account or secret needed; nothing receives SMS locally anyway |
 | D59 | **Order emails have a plain-text and a simple HTML part**, built in C# (no template library); everything from outside is HTML-encoded. Sent over SMTP with MailKit (MIT); Mailpit (`axllent/mailpit`) in Aspire and Compose. `NotificationLog` has one row per (Kind, OrderId): checked before sending, added after; the email is sent before the commit, so delivery is at-least-once (a rare duplicate rather than a lost email) | Readable in Mailpit without a dependency; sending can't be part of a database transaction, and a lost email is worse than a duplicate |
+| D60 | **Telemetry pipeline (Phase 3):** every service sends OTLP to one **OpenTelemetry Collector**, which forwards traces to **Tempo**, metrics to Prometheus (its OTLP receiver) and logs to Loki (its OTLP endpoint); Grafana (login required, §10) has all three as linked data sources. Tempo instead of Jaeger (D11 allows either). **OrderId/UserId**: order messages implement `IOrderMessage` (Contracts, excluded from the RabbitMQ topology); a consume filter adds `OrderId` to log lines and the span (`order.id`) and writes one "Handled {MessageType}" line per message; HTTP middleware adds `UserId` (`user.id`, from the token) and `OrderId` from an `{orderId}` route value, also to the request summary line | One address for the services; everything in one UI with logs↔traces links; a checkout is found by `{ span.order.id = "..." }` in Tempo and `\| OrderId = "..."` in Loki |
+| D61 | **The payment outcome links to the checkout trace.** Payment stores the trace context of the CreatePayment handling with the payment; the webhook/simulate request adds an OpenTelemetry span link to it. A checkout is two traces: the checkout request (gateway → Order → Cart → saga → Product → Payment) and the payment outcome (→ Payment → saga → Product, Cart → Notification), joined by the link | The outcome comes minutes later from Stripe: a link says "caused by" without a trace that lasts minutes |
 
 ---
 
@@ -111,7 +113,7 @@ An online store built as independently deployable microservices: users, product 
 | Auth | ASP.NET Core Identity (User service), JWT (RS256) |
 | Payments | Stripe.net (test mode) |
 | Notifications | SendGrid (email), Twilio (SMS); Mailpit for local email |
-| Observability | OpenTelemetry .NET, Serilog, Prometheus, Grafana, Loki, Jaeger |
+| Observability | OpenTelemetry .NET (+ Collector), Serilog, Prometheus, Grafana, Loki, Tempo (D60) |
 | Testing | xUnit, `WebApplicationFactory`, Testcontainers for .NET, MassTransit test harness |
 | Local dev | .NET Aspire AppHost; Docker Compose |
 | CI/CD | GitHub Actions, GHCR |
@@ -330,8 +332,9 @@ All messages are C# `record`s. Every message includes `MessageId` metadata via M
 ## 11. Observability
 
 - `ServiceDefaults` wires up OpenTelemetry (traces, metrics) and Serilog (JSON logs) for every service.
-- Trace context propagates through HTTP **and** RabbitMQ, so one checkout appears as a single trace across services.
-- Every log line includes `TraceId` and, where relevant, `OrderId`/`UserId`.
+- Trace context propagates through HTTP **and** RabbitMQ, so the checkout request appears as a single trace across services; the later payment outcome is a second trace linked to it (D61).
+- Every log line includes `TraceId` and, where relevant, `OrderId`/`UserId` (D60). Spans carry `order.id`/`user.id`.
+- Compose: services → OpenTelemetry Collector → Tempo / Prometheus / Loki → Grafana (D60). Aspire keeps its own dashboard for development.
 - Dashboards: request rate/latency/errors per service, queue depth, saga state counts, failed-message count.
 
 ---
@@ -360,7 +363,8 @@ RabbitMQ + MassTransit (with outbox) in all services; Contracts project; product
 **Done when:** a full checkout with a Stripe test card results in a confirmed order, committed stock, a partially cleared cart, and an email in Mailpit — and a declined card or timeout correctly releases stock and cancels the order.
 
 ### Phase 3 — Observability
-Prometheus, Grafana, Loki, Jaeger in Compose; dashboards; end-to-end tracing across HTTP and messaging.
+Prometheus, Grafana, Loki, Tempo in Compose (D60); dashboards; end-to-end tracing across HTTP and messaging.
+3a: telemetry pipeline, OrderId/UserId on logs and spans, payment-outcome link (D61). 3b: dashboards.
 **Done when:** one checkout is visible as a single trace across all involved services, and logs are searchable by OrderId in Grafana.
 
 ### Phase 4 — CI/CD & Production
@@ -371,7 +375,7 @@ GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s
 
 ## 14. Open Questions
 
-- **Deployment target:** public VPS running k3s (leaning) vs. local Kubernetes + recorded demo. Decide at Phase 4 after measuring real RAM usage.
+- **Deployment target:** public VPS running k3s (leaning) vs. local Kubernetes + recorded demo. Decide at Phase 4 after measuring real RAM usage. Measured in Compose after Phase 3a (idle after a few checkouts): about 2.3 GB for 16 containers, of which about 1.2 GB is observability (Grafana 0.4, Tempo 0.3, Loki 0.23, Prometheus 0.15, collector 0.14).
 - **Concurrent checkouts:** should a user be blocked from starting a second checkout while one is pending? Decide in Phase 2.
 - **Changing email in `PUT /users/me`:** not supported yet (only name/phone). Needs a uniqueness check and probably re-verification; it would publish `UserContactChanged` like a name/phone change (D57).
 - **Deleting an account:** no endpoint yet. `UserDeleted` (with `Version`) is defined and Notification already handles it (erases the contact); User would publish it, and other services' data for that user needs a decision (keep orders, anonymise?).

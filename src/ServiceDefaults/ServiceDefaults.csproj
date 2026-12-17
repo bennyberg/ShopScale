@@ -23,4 +23,9 @@
     <PackageReference Include="Serilog.Sinks.OpenTelemetry" Version="4.3.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Only for the IOrderMessage marker (OrderId on logs and traces, D60). -->
+    <ProjectReference Include="..\Contracts\Contracts.csproj" />
+  </ItemGroup>
+
 </Project>

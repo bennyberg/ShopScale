@@ -92,6 +92,7 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", false))
     await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 
 app.UseAuthentication();
+app.UseRequestContextTelemetry(); // UserId (and OrderId from the route) on logs and spans (D60)
 app.UseAuthorization();
 
 app.MapControllers();

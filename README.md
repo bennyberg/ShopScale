@@ -3,7 +3,7 @@
 An e-commerce platform built as .NET 10 microservices: a portfolio project.
 Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
-**Status:** Phases 1 and 2 complete. Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1 and 2 complete; Phase 3 in progress. Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -14,7 +14,8 @@ out of the cart; a declined card or a timeout cancels it and releases the stock.
 keys a fake gateway is used (see "Payments" below).
 The Notification service emails the customer when an order is confirmed or cancelled (Mailpit locally, see
 "Emails" below); it keeps its own copy of users' contact details from User's events.
-Next: Phase 3, observability.
+Phase 3 so far: logs, traces and metrics from every service flow into Grafana (Compose), and a checkout's logs and
+traces can be found by its OrderId (see "Observability" below). Next: dashboards.
 
 ## Prerequisites
 
@@ -77,13 +78,14 @@ docker compose -f deploy/compose/docker-compose.yml up --build -d
 ```
 
 - Admin login: `admin@shopscale.local` / `cat deploy/compose/secrets/admin_password`
-- Logs: `docker compose -f deploy/compose/docker-compose.yml logs -f gateway` (JSON lines)
+- Logs: `docker compose -f deploy/compose/docker-compose.yml logs -f gateway` (JSON lines), or Grafana (below)
 - Stop: `docker compose -f deploy/compose/docker-compose.yml down` (add `-v` to delete the data)
 - Change the port or admin email: copy `deploy/compose/.env.example` to `.env`
 - Upgrading a stack created before Phase 2: run `init-secrets.sh` again (it only adds missing secrets), then
   `up --build -d`, then add the databases of new services to the existing Postgres volume and restart them:
   `docker compose -f deploy/compose/docker-compose.yml exec postgres bash /docker-entrypoint-initdb.d/init-databases.sh`
-  (skips existing ones), and republish the catalog and the users once as admin, as described above
+  (skips existing ones), and republish the catalog and the users once as admin, as described above.
+  Phase 3 adds a Grafana password: run `init-secrets.sh` again before `up --build -d`
 
 ## Payments
 
@@ -145,6 +147,23 @@ to [Mailpit](https://mailpit.axllent.org/), a fake mail server with a web inbox:
 
 Customers with a phone number also get a text; in development it's only written to the Notification log (D58):
 look for `SMS to` in the dashboard or in `docker compose -f deploy/compose/docker-compose.yml logs notification`.
+
+## Observability
+
+In Docker Compose every service sends its traces, metrics and logs to an OpenTelemetry Collector, which stores them
+in Tempo, Prometheus and Loki. Look at all three in **Grafana: http://localhost:3000**, user `admin`, password:
+`cat deploy/compose/secrets/grafana_admin_password` (`GRAFANA_PORT` in `.env` changes the port).
+Aspire doesn't run this stack; its own dashboard shows the same data during development.
+
+Follow one order (Grafana → Explore):
+
+- **Traces** (data source Tempo, TraceQL): `{ span.order.id = "<OrderId>" }`. The checkout request is one trace
+  (gateway → Order → Cart → saga → Product → Payment); the payment outcome is a second one (Payment → saga →
+  Product, Cart → Notification) with a link back to the checkout trace (D61). "Logs for this span" opens its logs.
+- **Logs** (data source Loki): `{service_name=~".+"} | OrderId = "<OrderId>"`. Each line's "View trace" opens its
+  trace. Other filters: `| UserId = "<UserId>"`, `{service_name="payment"}`, `|= "error"`.
+- **Metrics** (data source Prometheus), e.g. requests per second per service:
+  `sum by (job) (rate(http_server_request_duration_seconds_count[5m]))`.
 
 ## Tests
 
