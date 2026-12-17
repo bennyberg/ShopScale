@@ -320,10 +320,24 @@ public class OrderApiTests(OrderApiFactory factory) : IClassFixture<OrderApiFact
     /// <summary>Puts an order into a state Phase 1 can't reach through the API (the saga does it in Phase 2).</summary>
     private async Task SetStatusInDatabaseAsync(Guid orderId, OrderStatus status)
     {
-        await using var scope = factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
-        var order = await db.Orders.SingleAsync(o => o.Id == orderId);
-        order.ForceStatus(status);
-        await db.SaveChangesAsync();
+        // Checkout also starts the saga, which moves the order to ReservingStock in the background
+        // (the fakes never reply, so that's its only write). Wait for it first: writing at the same
+        // time fails the xmin check (DbUpdateConcurrencyException) or is overwritten.
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (true)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
+            var order = await db.Orders.SingleAsync(o => o.Id == orderId);
+            if (order.Status != OrderStatus.Submitted)
+            {
+                order.ForceStatus(status);
+                await db.SaveChangesAsync();
+                return;
+            }
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"The saga didn't pick up order {orderId}.");
+            await Task.Delay(25);
+        }
     }
 }
