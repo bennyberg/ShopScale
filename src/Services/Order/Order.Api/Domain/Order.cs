@@ -49,8 +49,24 @@ public class Order
         return order;
     }
 
-    /// <summary>The customer may cancel until payment has succeeded (DESIGN.md §6.4).</summary>
-    public bool CanBeCancelledByCustomer => Status is OrderStatus.Submitted or OrderStatus.AwaitingPayment;
+    /// <summary>The customer may cancel until payment has succeeded (DESIGN.md §6.4, D49).</summary>
+    public bool CanBeCancelledByCustomer =>
+        Status is OrderStatus.Submitted or OrderStatus.ReservingStock or OrderStatus.AwaitingPayment;
+
+    // ---------- checkout saga steps (DESIGN.md §7). Each refuses to run from the wrong status. ----------
+
+    public bool TryStartReservingStock(DateTimeOffset now) => TryMove(OrderStatus.Submitted, OrderStatus.ReservingStock, now);
+
+    public bool TryAwaitPayment(DateTimeOffset now) => TryMove(OrderStatus.ReservingStock, OrderStatus.AwaitingPayment, now);
+
+    private bool TryMove(OrderStatus from, OrderStatus to, DateTimeOffset now)
+    {
+        if (Status != from)
+            return false;
+        Status = to;
+        UpdatedAt = now;
+        return true;
+    }
 
     public bool TryCancel(string reason, DateTimeOffset now)
     {
@@ -77,8 +93,7 @@ public class Order
     }
 
     /// <summary>
-    /// Only for tests and, in Phase 2, the saga: puts the order in any state.
-    /// Kept internal so controllers can't skip the rules above.
+    /// Only for tests: puts the order in any state. Kept internal so nothing else can skip the rules above.
     /// </summary>
     internal void ForceStatus(OrderStatus status) => Status = status;
 }

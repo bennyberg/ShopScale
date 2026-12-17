@@ -84,6 +84,12 @@ An online store built as independently deployable microservices: users, product 
 | D44 | **Opt-in messaging helper in ServiceDefaults**: `AddMessaging<TBuilder, TDbContext>("service", bus => ...)` sets up RabbitMQ, the EF Core outbox (`UseBusOutbox`, so controllers publish through it too) and inbox on every consumer, retries (3 immediate, then 5 s / 30 s / 2 min delayed redelivery, then `_error`), kebab-case queue names prefixed with the service, and tracing/metrics. Services without messaging don't call it | §9 rules live in one place; each service adds only its consumers |
 | D45 | **RabbitMQ delayed-message-exchange plugin** for delayed redelivery and saga timeouts, via the `masstransit/rabbitmq` image (RabbitMQ 4.3 with the plugin and management UI enabled) in Aspire and Compose | No separate scheduler (Quartz/Hangfire) to run |
 | D46 | **`[admin] POST /products/republish`** republishes every product's current state (`ProductUpdated`, or `ProductDeleted`) in batches. Under `/products` instead of §6.2's original `/admin/republish-catalog`, so the gateway's existing route covers it (D37). Used to bootstrap a new or rebuilt projection, and to recover events dropped on a fresh install (RabbitMQ drops a message no queue is bound for; Product therefore starts after Order) | Safe to run any time: consumers ignore versions they already have |
+| D47 | **Checkout saga state in its own table** (`CheckoutSaga`: OrderId, CurrentState, timeout token) in Order's database. Saga steps change `Order.Status` only through the Order entity's rule methods (D35), in the same transaction as the saga row and outgoing messages | Customers see one status; the D35 rules stay in charge; MassTransit types stay out of the domain class |
+| D48 | **The saga is the only writer of order status during checkout.** `POST /orders/{id}/cancel` checks the rules (409 if too late), publishes `OrderCancellationRequested` and returns **202**; the order shows `Cancelled` moments later. Repeat cancel → 202, no-op | A cancel can't race a payment timeout or a stock reply |
+| D49 | **Cancel while reserving stock** (and before the saga starts) is allowed: the order is cancelled at once; if `StockReserved` arrives afterwards, the saga sends `ReleaseStock` | Stock never leaks; only one release, sent once the reservation is known to exist |
+| D50 | **Pessimistic saga concurrency:** the saga row is locked (`SELECT … FOR UPDATE`) while a message is handled | Two messages for one order run one after the other; no optimistic-conflict retries |
+| D51 | **Stock commands are sent to queue `product-stock`** (address in `src/Contracts`); Product **publishes** the replies, which only the saga subscribes to. Reservations live in Product's `StockReservations` table keyed by OrderId (items as jsonb), failed attempts included, so a repeated command gets the same reply | Commands have one known receiver; replies need no reply-address plumbing; idempotent by OrderId |
+| D52 | **Until the Payment service exists (2c), `AwaitingPayment` only ends by timeout or cancel.** `Checkout:PaymentTimeout` configures the timeout (default 15 min), scheduled with the delayed-exchange plugin (D45) | Saga, stock and compensation are complete and testable before Stripe is added |
 
 ---
 
@@ -198,7 +204,7 @@ Responses contain only `{ productId, qty }`; names and prices come from `GET /pr
 ```
 POST /orders/checkout   (Idempotency-Key header) → 202 { orderId, status: "Submitted" }
 GET  /orders            GET /orders/{id}
-POST /orders/{id}/cancel          # only allowed before payment succeeds
+POST /orders/{id}/cancel          # 202; only allowed before payment succeeds; the saga cancels it (D48)
 [admin] PATCH /orders/{id}/status # Shipped, Delivered
 ```
 **Checkout:** fetch cart from Cart service (internal endpoint), price each line from the local `ProductCatalog` projection (reject unknown/deleted products), snapshot lines into the order, start the saga.
@@ -230,7 +236,7 @@ Routes `/api/{auth,users,products,categories,cart,orders}/**` to services (D37);
 
 ## 7. Checkout Saga (Order Service, MassTransit state machine)
 
-**Correlation ID:** `OrderId`. Saga state persisted in Order's Postgres via EF Core.
+**Correlation ID:** `OrderId`. Saga state persisted in Order's Postgres via EF Core (table `CheckoutSaga`, D47; row-locked, D50). The saga is started by an internal `OrderSubmitted` message that checkout publishes through the outbox, together with the new order. Each state ignores late or repeated messages it doesn't act on.
 
 **States:** `Submitted → ReservingStock → AwaitingPayment → Confirmed`, and `Cancelled` (final). `Confirmed` and `Cancelled` are final.
 
@@ -243,6 +249,8 @@ Routes `/api/{auth,users,products,categories,cart,orders}/**` to services (D37);
 | AwaitingPayment | `PaymentFailed` | unschedule timeout; send `ReleaseStock`; publish `OrderCancelled` | Cancelled |
 | AwaitingPayment | `PaymentTimeout` | send `CancelPayment`; send `ReleaseStock`; publish `OrderCancelled` | Cancelled |
 | AwaitingPayment | user cancel | same as timeout | Cancelled |
+| (start) / ReservingStock | user cancel | cancel now; release later if needed (D49) | Cancelled |
+| Cancelled | `StockReserved` (late or repeated) | send `ReleaseStock` | Cancelled |
 | Cancelled | `PaymentSucceeded` (late) | send `RefundPayment` | Cancelled |
 
 **Frontend flow:** checkout → poll `GET /payments/order/{id}` for `clientSecret` → confirm card with Stripe.js → poll `GET /orders/{id}` until `Confirmed` or `Cancelled`. Show the order's snapshotted total before the card step.

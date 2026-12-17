@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
+using ShopScale.Contracts.Orders;
+using ShopScale.Contracts.Stock;
 using ShopScale.OrderService.Catalog;
 using ShopScale.OrderService.Checkout;
 using ShopScale.OrderService.Data;
@@ -46,4 +49,21 @@ public class TestCatalog(Func<IServiceProvider> services)
         change(db);
         db.SaveChanges();
     }
+}
+
+/// <summary>
+/// Stands in for Product's stock queue: receives the saga's commands and does nothing, so tests
+/// can see what arrived (harness.Consumed). Tests send the replies themselves.
+/// </summary>
+public class FakeStockService : IConsumer<ReserveStock>, IConsumer<ReleaseStock>, IConsumer<CommitStock>
+{
+    public Task Consume(ConsumeContext<ReserveStock> context) => Task.CompletedTask;
+    public Task Consume(ConsumeContext<ReleaseStock> context) => Task.CompletedTask;
+    public Task Consume(ConsumeContext<CommitStock> context) => Task.CompletedTask;
+}
+
+/// <summary>Subscribes to Order's events, like Notification will.</summary>
+public class OrderEventsListener : IConsumer<OrderCancelled>
+{
+    public Task Consume(ConsumeContext<OrderCancelled> context) => Task.CompletedTask;
 }

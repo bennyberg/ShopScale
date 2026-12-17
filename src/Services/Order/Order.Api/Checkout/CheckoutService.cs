@@ -1,5 +1,8 @@
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using ShopScale.Contracts.Stock;
+using ShopScale.OrderService.Checkout.Saga;
 using ShopScale.OrderService.Data;
 using ShopScale.OrderService.Domain;
 
@@ -14,14 +17,15 @@ public record CheckoutResult(Order? Order, CheckoutError? Error = null, IReadOnl
 }
 
 /// <summary>
-/// Turns the user's cart into an order (DESIGN.md §6.4). Phase 1 stops at status Submitted;
-/// Phase 2 starts the checkout saga here. The cart is NOT cleared (D8: only after confirmation).
+/// Turns the user's cart into an order (DESIGN.md §6.4) and starts the checkout saga (§7).
+/// The cart is NOT cleared (D8: only after confirmation).
 /// </summary>
 public class CheckoutService(
     OrderDbContext db,
     ICartClient cart,
     IProductPriceSource prices,
-    TimeProvider clock)
+    TimeProvider clock,
+    IPublishEndpoint publisher)
 {
     public async Task<CheckoutResult> CheckoutAsync(Guid userId, string idempotencyKey, CancellationToken ct)
     {
@@ -54,6 +58,9 @@ public class CheckoutService(
         var order = Order.Submit(userId, idempotencyKey, currencies[0], lines, clock.GetUtcNow());
 
         db.Orders.Add(order);
+        // Starts the saga. Goes into the outbox and commits with the order: no order without a saga.
+        await publisher.Publish(new OrderSubmitted(order.Id,
+            order.Lines.Select(l => new StockItem(l.ProductId, l.Qty)).ToList()), ct);
         try
         {
             await db.SaveChangesAsync(ct);

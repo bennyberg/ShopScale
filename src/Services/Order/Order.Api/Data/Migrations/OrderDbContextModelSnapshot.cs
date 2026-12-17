@@ -229,6 +229,30 @@ namespace ShopScale.OrderService.Data.Migrations
                     b.ToTable("ProductCatalog", (string)null);
                 });
 
+            modelBuilder.Entity("ShopScale.OrderService.Checkout.Saga.CheckoutState", b =>
+                {
+                    b.Property<Guid>("CorrelationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CurrentState")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid?>("PaymentTimeoutTokenId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("CorrelationId");
+
+                    b.ToTable("CheckoutSaga", (string)null);
+                });
+
             modelBuilder.Entity("ShopScale.OrderService.Domain.Order", b =>
                 {
                     b.Property<Guid>("Id")

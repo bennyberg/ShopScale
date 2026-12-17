@@ -1,6 +1,7 @@
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using ShopScale.OrderService.Catalog;
+using ShopScale.OrderService.Checkout.Saga;
 using ShopScale.OrderService.Domain;
 
 namespace ShopScale.OrderService.Data;
@@ -16,6 +17,9 @@ public class OrderDbContext(DbContextOptions<OrderDbContext> options) : DbContex
         builder.AddInboxStateEntity();
         builder.AddOutboxMessageEntity();
         builder.AddOutboxStateEntity();
+
+        // Checkout saga state, table "CheckoutSaga" (D47).
+        new CheckoutStateMap().Configure(builder);
 
         builder.Entity<ProductCatalogEntry>(p =>
         {

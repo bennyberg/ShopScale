@@ -32,7 +32,8 @@ public class ProductApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.ConfigureTestServices(services =>
         {
             Jwt.ConfigureJwtBearer(services);
-            services.AddShopScaleTestHarness();
+            // Stand-in for Order's saga: receives the stock replies so tests can see them.
+            services.AddShopScaleTestHarness(bus => bus.AddConsumer<StockRepliesListener>());
         });
     }
 
@@ -43,4 +44,10 @@ public class ProductApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         await base.DisposeAsync();
         await _postgres.DisposeAsync();
     }
+}
+
+public class StockRepliesListener : IConsumer<ShopScale.Contracts.Stock.StockReserved>, IConsumer<ShopScale.Contracts.Stock.StockReservationFailed>
+{
+    public Task Consume(ConsumeContext<ShopScale.Contracts.Stock.StockReserved> context) => Task.CompletedTask;
+    public Task Consume(ConsumeContext<ShopScale.Contracts.Stock.StockReservationFailed> context) => Task.CompletedTask;
 }

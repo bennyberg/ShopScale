@@ -28,7 +28,7 @@ public class OrderStatusRulesTests
     [Theory]
     [InlineData(OrderStatus.Submitted, true)]
     [InlineData(OrderStatus.AwaitingPayment, true)]
-    [InlineData(OrderStatus.ReservingStock, false)]
+    [InlineData(OrderStatus.ReservingStock, true)]
     [InlineData(OrderStatus.Confirmed, false)]
     [InlineData(OrderStatus.Shipped, false)]
     [InlineData(OrderStatus.Delivered, false)]

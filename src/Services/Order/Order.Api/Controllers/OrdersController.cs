@@ -1,7 +1,9 @@
+using MassTransit;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ShopScale.OrderService.Checkout;
+using ShopScale.OrderService.Checkout.Saga;
 using ShopScale.OrderService.Contracts;
 using ShopScale.OrderService.Data;
 using ShopScale.OrderService.Domain;
@@ -12,7 +14,7 @@ namespace ShopScale.OrderService.Controllers;
 [ApiController]
 [Route("orders")]
 [Authorize]
-public class OrdersController(OrderDbContext db, CheckoutService checkout, TimeProvider clock) : ControllerBase
+public class OrdersController(OrderDbContext db, CheckoutService checkout, TimeProvider clock, IPublishEndpoint publisher) : ControllerBase
 {
     public const string IdempotencyHeader = "Idempotency-Key";
 
@@ -95,17 +97,20 @@ public class OrdersController(OrderDbContext db, CheckoutService checkout, TimeP
         if (order is null)
             return NotFoundProblem();
 
+        // Only the checkout saga changes the status (D48): it may have to release stock first.
+        // Here we only check the rules, so the customer gets a clear 409 right away.
         if (order.Status != OrderStatus.Cancelled)
         {
-            if (!order.TryCancel("Cancelled by customer", clock.GetUtcNow()))
+            if (!order.CanBeCancelledByCustomer)
                 return Problem(statusCode: StatusCodes.Status409Conflict,
                     title: $"An order in status {order.Status} can no longer be cancelled.");
 
-            if (!await TrySaveAsync(ct))
-                return ConcurrentChangeProblem();
+            await publisher.Publish(new OrderCancellationRequested(order.Id, "Cancelled by customer"), ct);
+            await db.SaveChangesAsync(ct); // writes the message to the outbox
         }
 
-        return Ok(OrderResponse.From(order));
+        // 202: accepted; GET /orders/{id} shows Cancelled once the saga has handled it.
+        return AcceptedAtAction(nameof(Get), new { id }, OrderResponse.From(order));
     }
 
     /// <summary>Admin: Confirmed -> Shipped -> Delivered (D35).</summary>

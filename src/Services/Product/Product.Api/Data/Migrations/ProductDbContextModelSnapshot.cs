@@ -303,6 +303,27 @@ namespace ShopScale.ProductService.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("ShopScale.ProductService.Domain.StockReservation", b =>
+                {
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OrderId");
+
+                    b.ToTable("StockReservations");
+                });
+
             modelBuilder.Entity("MassTransit.EntityFrameworkCoreIntegration.OutboxMessage", b =>
                 {
                     b.HasOne("MassTransit.EntityFrameworkCoreIntegration.OutboxState", null)
@@ -337,6 +358,61 @@ namespace ShopScale.ProductService.Data.Migrations
                         .HasForeignKey("ShopScale.ProductService.Domain.Inventory", "ProductId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("ShopScale.ProductService.Domain.StockReservation", b =>
+                {
+                    b.OwnsMany("ShopScale.ProductService.Domain.ReservedItem", "Items", b1 =>
+                        {
+                            b1.Property<Guid>("StockReservationOrderId");
+
+                            b1.Property<int>("__synthesizedOrdinal")
+                                .ValueGeneratedOnAdd();
+
+                            b1.Property<Guid>("ProductId");
+
+                            b1.Property<int>("Qty");
+
+                            b1.HasKey("StockReservationOrderId", "__synthesizedOrdinal");
+
+                            b1.ToTable("StockReservations");
+
+                            b1
+                                .ToJson("Items")
+                                .HasColumnType("jsonb");
+
+                            b1.WithOwner()
+                                .HasForeignKey("StockReservationOrderId");
+                        });
+
+                    b.OwnsMany("ShopScale.ProductService.Domain.ShortItem", "ShortItems", b1 =>
+                        {
+                            b1.Property<Guid>("StockReservationOrderId");
+
+                            b1.Property<int>("__synthesizedOrdinal")
+                                .ValueGeneratedOnAdd();
+
+                            b1.Property<int>("Available");
+
+                            b1.Property<Guid>("ProductId");
+
+                            b1.Property<int>("Requested");
+
+                            b1.HasKey("StockReservationOrderId", "__synthesizedOrdinal");
+
+                            b1.ToTable("StockReservations");
+
+                            b1
+                                .ToJson("ShortItems")
+                                .HasColumnType("jsonb");
+
+                            b1.WithOwner()
+                                .HasForeignKey("StockReservationOrderId");
+                        });
+
+                    b.Navigation("Items");
+
+                    b.Navigation("ShortItems");
                 });
 
             modelBuilder.Entity("ShopScale.ProductService.Domain.Product", b =>

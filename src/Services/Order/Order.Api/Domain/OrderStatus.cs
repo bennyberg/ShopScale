@@ -1,8 +1,8 @@
 namespace ShopScale.OrderService.Domain;
 
 /// <summary>
-/// Order lifecycle (DESIGN.md §7). In Phase 1 orders stay Submitted until cancelled;
-/// the Phase 2 saga moves them through ReservingStock and AwaitingPayment to Confirmed.
+/// Order lifecycle (DESIGN.md §7). The checkout saga moves an order from Submitted through
+/// ReservingStock and AwaitingPayment to Confirmed, or to Cancelled.
 /// </summary>
 public enum OrderStatus
 {
