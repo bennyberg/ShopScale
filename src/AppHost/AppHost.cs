@@ -18,6 +18,7 @@ var postgres = builder.AddPostgres("postgres")
 var userDb = postgres.AddDatabase("UserDb", databaseName: "shopscale_user");
 var productDb = postgres.AddDatabase("ProductDb", databaseName: "shopscale_product");
 var orderDb = postgres.AddDatabase("OrderDb", databaseName: "shopscale_order");
+var paymentDb = postgres.AddDatabase("PaymentDb", databaseName: "shopscale_payment");
 
 // Redis for carts (D5). Carts expire on their own, but a data volume keeps them across restarts.
 var cartRedis = builder.AddRedis("CartRedis")
@@ -61,7 +62,9 @@ var user = builder.AddDotnetProject("user", "../Services/User/User.Api/User.Api.
 
 var cart = builder.AddDotnetProject("cart", "../Services/Cart/Cart.Api/Cart.Api.csproj")
     .WithReference(cartRedis)           // injects ConnectionStrings__CartRedis
+    .WithReference(rabbitMq)            // ClearCart from the checkout saga
     .WaitFor(cartRedis)
+    .WaitFor(rabbitMq)
     .WaitFor(user)
     .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithEnvironment("Internal__ApiKey", internalApiKey)
@@ -91,18 +94,61 @@ var product = builder.AddDotnetProject("product", "../Services/Product/Product.A
     .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithHttpHealthCheck("/health/ready");
 
+// Stripe test mode is optional (D53): without these two secrets Payment uses its fake gateway.
+//   dotnet user-secrets --project src/AppHost set "Parameters:stripe-secret-key" "sk_test_..."
+//   dotnet user-secrets --project src/AppHost set "Parameters:stripe-webhook-secret" "whsec_..."
+var stripeEnabled = !string.IsNullOrWhiteSpace(builder.Configuration["Parameters:stripe-secret-key"]);
+
+var payment = builder.AddDotnetProject("payment", "../Services/Payment/Payment.Api/Payment.Api.csproj")
+    .WithReference(paymentDb)
+    .WithReference(rabbitMq)
+    .WaitFor(paymentDb)
+    .WaitFor(rabbitMq)
+    .WaitFor(user)
+    .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
+    .WithHttpHealthCheck("/health/ready");
+
+ParameterResource? stripeSecretKey = null;
+if (stripeEnabled)
+{
+    stripeSecretKey = builder.AddParameter("stripe-secret-key", secret: true).Resource;
+    var stripeWebhookSecret = builder.AddParameter("stripe-webhook-secret", secret: true);
+    payment
+        .WithEnvironment("Stripe__SecretKey", stripeSecretKey)
+        .WithEnvironment("Stripe__WebhookSecret", stripeWebhookSecret);
+}
+
 // ---------- Gateway: the only entry point for clients (http://localhost:5080/api/...) ----------
 
-builder.AddDotnetProject("gateway", "../Gateway/Gateway.csproj")
+var gateway = builder.AddDotnetProject("gateway", "../Gateway/Gateway.csproj")
     .WithReference(user)                // service discovery for every cluster in its YARP config
     .WithReference(product)
     .WithReference(cart)
     .WithReference(order)
+    .WithReference(payment)
     .WaitFor(user)
     .WaitFor(product)
     .WaitFor(cart)
     .WaitFor(order)
+    .WaitFor(payment)
     .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithHttpHealthCheck("/health/ready");
+
+// With Stripe keys: the Stripe CLI forwards webhook events to the gateway's public route (D54),
+// the same path Stripe would call in production.
+if (stripeSecretKey is not null)
+{
+    builder.AddContainer("stripe-cli", "stripe/stripe-cli", "v1.56.4")
+        .WithEnvironment("STRIPE_API_KEY", stripeSecretKey)
+        .WithArgs(context =>
+        {
+            context.Args.Add("listen");
+            context.Args.Add("--events"); // the CLI requires the list; these are the two Payment handles
+            context.Args.Add("payment_intent.succeeded,payment_intent.payment_failed");
+            context.Args.Add("--forward-to");
+            context.Args.Add(ReferenceExpression.Create($"{gateway.GetEndpoint("http")}/api/payments/webhook"));
+        })
+        .WaitFor(gateway);
+}
 
 builder.Build().Run();

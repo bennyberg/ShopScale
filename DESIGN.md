@@ -73,7 +73,7 @@ An online store built as independently deployable microservices: users, product 
 | D33 | ~~**Phase 1 only:** Order prices checkout lines with one call to Product's batch lookup, behind `IProductPriceSource`. Phase 2 swaps the implementation for the `ProductCatalog` projection (D7) | Documented, temporary exception to §9.6; checkout code doesn't change when it ends~~ **Retired in Phase 2 by D43.** |
 | D34 | **Idempotency-Key stored on the order**, unique per `(UserId, IdempotencyKey)`; a repeat returns the original order (202). The unique index settles parallel duplicates | Checkout has no body to compare; the database is the source of truth |
 | D35 | **Order status rules live on the `Order` entity**: customer cancels only `Submitted`/`AwaitingPayment` (repeat cancel is a no-op), admin moves only `Confirmed → Shipped → Delivered`; invalid changes → 409; xmin concurrency token | One place for the rules; final rules from day one, unit-tested |
-| D36 | **Gateway validates JWTs too** (same `AddJwtAuthentication()`): requires a token on `/api/users`, `/api/cart`, `/api/orders`; rejects any invalid token with 401 even on public routes, except `/api/auth/*` (clients refresh with a stale token). Services keep validating; admin checks stay in services | Bad tokens stop at the edge; defense in depth |
+| D36 | **Gateway validates JWTs too** (same `AddJwtAuthentication()`): requires a token on `/api/users`, `/api/cart`, `/api/orders`, `/api/payments` (except the Stripe webhook, D54); rejects any invalid token with 401 even on public routes, except `/api/auth/*` (clients refresh with a stale token). Services keep validating; admin checks stay in services | Bad tokens stop at the edge; defense in depth |
 | D37 | **Public URLs = `/api` + the service's own path** (`/api/auth/login`, `/api/products`, `/api/cart`, `/api/orders`); the gateway strips `/api`, routes only listed prefixes (so `/internal/**` and `/.well-known/**` are unreachable), and rewrites `Location` headers to `/api/...` | Clean URLs; internal addresses never leak |
 | D38 | **Rate limits** with ASP.NET Core's built-in fixed-window limiter, in memory per gateway instance: `/api/auth/*` 10/min per client IP, checkout 5/min per user; 429 + `Retry-After` | No extra infrastructure; per-replica counting is acceptable here |
 | D39 | **Migrations (and seeding) run at service startup when `Database:MigrateOnStartup=true`** (Development and Compose set it); EF Core locks the database while migrating | Same code path everywhere; safe with parallel replicas; no extra job/image |
@@ -90,6 +90,10 @@ An online store built as independently deployable microservices: users, product 
 | D50 | **Pessimistic saga concurrency:** the saga row is locked (`SELECT … FOR UPDATE`) while a message is handled | Two messages for one order run one after the other; no optimistic-conflict retries |
 | D51 | **Stock commands are sent to queue `product-stock`** (address in `src/Contracts`); Product **publishes** the replies, which only the saga subscribes to. Reservations live in Product's `StockReservations` table keyed by OrderId (items as jsonb), failed attempts included, so a repeated command gets the same reply | Commands have one known receiver; replies need no reply-address plumbing; idempotent by OrderId |
 | D52 | **Until the Payment service exists (2c), `AwaitingPayment` only ends by timeout or cancel.** `Checkout:PaymentTimeout` configures the timeout (default 15 min), scheduled with the delayed-exchange plugin (D45) | Saga, stock and compensation are complete and testable before Stripe is added |
+| D53 | **Fake payment gateway when no Stripe key is configured.** Payment talks to Stripe through `IPaymentGateway`; without `Stripe:SecretKey` it uses an in-process fake, and `POST /payments/order/{orderId}/simulate {"outcome":"succeeded"\|"failed"}` (owner only, 404 with real Stripe) stands in for the card step and the webhook. Only `sk_test_` keys are accepted | Anyone can run the full checkout without a Stripe account; the saga and Payment's rules are the same either way |
+| D54 | **Stripe webhooks arrive through the gateway** at the anonymous route `POST /api/payments/webhook` (signature-checked by Payment). Locally, the `stripe/stripe-cli` container (`stripe listen --events payment_intent.succeeded,payment_intent.payment_failed`) forwards them: in Aspire when Stripe parameters are set, in Compose with `--profile stripe` | Same path Stripe would use in production; nothing extra to run by hand |
+| D55 | **ClearCart is made idempotent in Redis**: it carries the OrderId, and the Lua script that subtracts the quantities also sets a `cart-cleared:{orderId}` marker (7-day TTL); a repeat finds the marker and does nothing. Cart uses `AddMessaging` without an outbox/inbox | Cart has no relational database for MassTransit's inbox; subtracting twice would remove items added during payment |
+| D56 | **A declined payment can't turn into a lost one.** On `PaymentFailed` the saga also sends `CancelPayment` (Stripe would let the card be retried on the same PaymentIntent), and Payment still reports a success that arrives after a failure, so the saga refunds it (late `PaymentSucceeded` in `Cancelled` → `RefundPayment`). Commands go to queue `payment-commands`, ClearCart to `cart-commands` | Money taken for a cancelled order is always given back |
 
 ---
 
@@ -196,7 +200,7 @@ PATCH  /cart/items/{productId}   DELETE /cart/items/{productId}
 DELETE /cart
 GET    /internal/cart/{userId}   # internal, used by Order at checkout (not routed by gateway)
 ```
-**Consumes (commands):** `ClearCart` — subtracts the given quantities; removes an item when qty ≤ 0 (D8).
+**Consumes (commands):** `ClearCart` — subtracts the given quantities; removes an item when qty ≤ 0 (D8); once per OrderId (D55).
 Responses contain only `{ productId, qty }`; names and prices come from `GET /products?ids=` (D30). Limits and atomic updates: D31. Internal endpoint protection: D32.
 
 ### 6.4 Order Service — Postgres
@@ -216,8 +220,9 @@ Until the saga exists (Phase 2b) the order stays `Submitted`. Errors: empty cart
 ### 6.5 Payment Service — Postgres
 **Owns:** payment records (`OrderId, PaymentIntentId, ClientSecret, Status`), processed Stripe event IDs.
 ```
-GET  /payments/order/{orderId}   → { clientSecret, status }   # 404 until created; frontend polls
+GET  /payments/order/{orderId}   → { clientSecret, status }   # owner only; 404 until created; frontend polls
 POST /payments/webhook           # Stripe only: signature-verified, no JWT, deduplicated by Stripe event id
+POST /payments/order/{orderId}/simulate   # fake gateway only (no Stripe key, D53): "succeeded" | "failed"
 ```
 **Consumes (commands):** `CreatePayment` (create Stripe PaymentIntent, Stripe idempotency key = OrderId), `CancelPayment` (cancel PaymentIntent), `RefundPayment`
 **Publishes (replies):** `PaymentSucceeded`, `PaymentFailed`
@@ -230,7 +235,7 @@ POST /payments/webhook           # Stripe only: signature-verified, no JWT, dedu
 **Senders:** behind interfaces (`IEmailSender`, `ISmsSender`); SMTP→Mailpit in dev, SendGrid/Twilio in prod.
 
 ### 6.7 Gateway — YARP
-Routes `/api/{auth,users,products,categories,cart,orders}/**` to services (D37); validates JWT (D36); rate-limits auth endpoints and checkout (D38); does not route `/internal/**`; propagates trace context.
+Routes `/api/{auth,users,products,categories,cart,orders,payments}/**` to services (D37; `POST /api/payments/webhook` needs no token, D54); validates JWT (D36); rate-limits auth endpoints and checkout (D38); does not route `/internal/**`; propagates trace context.
 
 ---
 
@@ -246,7 +251,7 @@ Routes `/api/{auth,users,products,categories,cart,orders}/**` to services (D37);
 | ReservingStock | `StockReserved` | send `CreatePayment`; schedule `PaymentTimeout` (15 min) | AwaitingPayment |
 | ReservingStock | `StockReservationFailed` | publish `OrderCancelled` (reason: out of stock) | Cancelled |
 | AwaitingPayment | `PaymentSucceeded` | unschedule timeout; send `CommitStock`; send `ClearCart` (ordered items); publish `OrderConfirmed` | Confirmed |
-| AwaitingPayment | `PaymentFailed` | unschedule timeout; send `ReleaseStock`; publish `OrderCancelled` | Cancelled |
+| AwaitingPayment | `PaymentFailed` | unschedule timeout; send `CancelPayment` (D56); send `ReleaseStock`; publish `OrderCancelled` | Cancelled |
 | AwaitingPayment | `PaymentTimeout` | send `CancelPayment`; send `ReleaseStock`; publish `OrderCancelled` | Cancelled |
 | AwaitingPayment | user cancel | same as timeout | Cancelled |
 | (start) / ReservingStock | user cancel | cancel now; release later if needed (D49) | Cancelled |
@@ -270,7 +275,7 @@ All messages are C# `record`s. Every message includes `MessageId` metadata via M
 | `CreatePayment` | Order → Payment | OrderId, UserId, AmountCents, Currency |
 | `CancelPayment` | Order → Payment | OrderId |
 | `RefundPayment` | Order → Payment | OrderId |
-| `ClearCart` | Order → Cart | UserId, Items[ProductId, Qty] |
+| `ClearCart` | Order → Cart | OrderId, UserId, Items[ProductId, Qty] (OrderId: D55) |
 
 **Replies**
 | Message | From | Fields |

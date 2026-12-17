@@ -21,7 +21,7 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: [postgres_password, user_db_password, product_db_password, order_db_password]
+    secrets: [postgres_password, user_db_password, product_db_password, order_db_password, payment_db_password]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
@@ -110,9 +110,11 @@ services:
       <<: *dotnet-env
     secrets:
       - { source: cart_redis_connection, target: ConnectionStrings__CartRedis }
+      - { source: rabbitmq_connection, target: ConnectionStrings__RabbitMq }
       - { source: internal_api_key, target: Internal__ApiKey }
     depends_on:
       redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
 
   order:
     <<: *dotnet-service
@@ -132,6 +134,23 @@ services:
       rabbitmq: { condition: service_healthy }
       cart: { condition: service_started }
 
+  payment:
+    <<: *dotnet-service
+    build: { context: ../.., dockerfile: src/Services/Payment/Payment.Api/Dockerfile }
+    image: shopscale/payment
+    environment:
+      <<: *dotnet-env
+      Database__MigrateOnStartup: "true"
+    secrets:
+      - { source: payment_db_connection, target: ConnectionStrings__PaymentDb }
+      - { source: rabbitmq_connection, target: ConnectionStrings__RabbitMq }
+      # Empty files (the default) mean: fake gateway (D53).
+      - { source: stripe_secret_key, target: Stripe__SecretKey }
+      - { source: stripe_webhook_secret, target: Stripe__WebhookSecret }
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
   gateway:
     <<: *dotnet-service
     build: { context: ../.., dockerfile: src/Gateway/Dockerfile }
@@ -142,6 +161,7 @@ services:
       services__product__http__0: http://product:8080
       services__cart__http__0: http://cart:8080
       services__order__http__0: http://order:8080
+      services__payment__http__0: http://payment:8080
     ports:
       - "${GATEWAY_PORT:-8080}:8080"   # the only port published to the host
     depends_on:
@@ -149,6 +169,19 @@ services:
       product: { condition: service_started }
       cart: { condition: service_started }
       order: { condition: service_started }
+      payment: { condition: service_started }
+
+  # Only with real Stripe keys: docker compose --profile stripe up -d (D54).
+  # Forwards Stripe's webhook events to the gateway, the same way Stripe would call it in production.
+  stripe-cli:
+    image: stripe/stripe-cli:v1.56.4
+    profiles: [stripe]
+    restart: unless-stopped
+    secrets: [stripe_secret_key]
+    # The key is read from the secret file inside the container, so `docker inspect` doesn't show it.
+    entrypoint: ["sh", "-c", "STRIPE_API_KEY=\"$$(cat /run/secrets/stripe_secret_key)\" exec stripe listen --events payment_intent.succeeded,payment_intent.payment_failed --forward-to http://gateway:8080/api/payments/webhook"]
+    depends_on:
+      gateway: { condition: service_started }
 
 # Created by ./init-secrets.sh. Each is mounted as a file under /run/secrets in the containers
 # that list it; the "target" file name becomes a configuration key (D41).
@@ -157,13 +190,17 @@ secrets:
   user_db_password: { file: ./secrets/user_db_password }
   product_db_password: { file: ./secrets/product_db_password }
   order_db_password: { file: ./secrets/order_db_password }
+  payment_db_password: { file: ./secrets/payment_db_password }
   user_db_connection: { file: ./secrets/user_db_connection }
   product_db_connection: { file: ./secrets/product_db_connection }
   order_db_connection: { file: ./secrets/order_db_connection }
+  payment_db_connection: { file: ./secrets/payment_db_connection }
   redis_password: { file: ./secrets/redis_password }
   cart_redis_connection: { file: ./secrets/cart_redis_connection }
   rabbitmq_conf: { file: ./secrets/rabbitmq_conf }
   rabbitmq_connection: { file: ./secrets/rabbitmq_connection }
+  stripe_secret_key: { file: ./secrets/stripe_secret_key }
+  stripe_webhook_secret: { file: ./secrets/stripe_webhook_secret }
   jwt_private_key: { file: ./secrets/jwt_private_key }
   admin_password: { file: ./secrets/admin_password }
   internal_api_key: { file: ./secrets/internal_api_key }

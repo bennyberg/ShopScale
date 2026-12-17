@@ -9,7 +9,10 @@ order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspi
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
 keeps its own price catalog from them, so checkout no longer calls Product. The checkout saga reserves stock,
 cancels on out-of-stock, customer cancel or payment timeout, and releases stock when needed.
-Next: the Payment service (Stripe test mode), which completes the saga, then notifications.
+The Payment service completes the saga: a paid order is confirmed, its stock committed and the bought items taken
+out of the cart; a declined card or a timeout cancels it and releases the stock. Stripe test mode is optional: without
+keys a fake gateway is used (see "Payments" below).
+Next: the Notification service (emails via Mailpit).
 
 ## Prerequisites
 
@@ -47,6 +50,7 @@ The services' own ports below are for development and debugging only.
 | Product | http://localhost:5100 | [Product.Api.http](src/Services/Product/Product.Api/Product.Api.http) |
 | Cart | http://localhost:5110 | [Cart.Api.http](src/Services/Cart/Cart.Api/Cart.Api.http) |
 | Order | http://localhost:5120 | [Order.Api.http](src/Services/Order/Order.Api/Order.Api.http) |
+| Payment | http://localhost:5130 | |
 
 In Development, Product starts with a sample catalog. Admin endpoints need an access token from
 logging in as the admin account configured above.
@@ -71,8 +75,46 @@ docker compose -f deploy/compose/docker-compose.yml up --build -d
 - Logs: `docker compose -f deploy/compose/docker-compose.yml logs -f gateway` (JSON lines)
 - Stop: `docker compose -f deploy/compose/docker-compose.yml down` (add `-v` to delete the data)
 - Change the port or admin email: copy `deploy/compose/.env.example` to `.env`
-- Upgrading a stack created before Phase 2: run `init-secrets.sh` again (it only adds the new RabbitMQ secrets),
-  `up --build -d`, then republish the catalog once as admin, as described above
+- Upgrading a stack created before Phase 2: run `init-secrets.sh` again (it only adds missing secrets), then
+  `up --build -d`, then add the databases of new services to the existing Postgres volume and restart them:
+  `docker compose -f deploy/compose/docker-compose.yml exec postgres bash /docker-entrypoint-initdb.d/init-databases.sh`
+  (skips existing ones), and republish the catalog once as admin, as described above
+
+## Payments
+
+**Without Stripe keys (default)** Payment uses a fake gateway (D53). After checkout, poll
+`GET /api/payments/order/{orderId}` until it answers, then decide the card's fate yourself:
+
+```bash
+curl -X POST http://localhost:8080/api/payments/order/$ORDER_ID/simulate \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"outcome":"succeeded"}'   # or "failed"
+```
+
+`GET /api/orders/{orderId}` then shows `Confirmed` (or `Cancelled`). Unpaid orders are cancelled after 15 minutes.
+
+**With Stripe test mode** you need a Stripe account's test secret key (`sk_test_...`; live keys are refused).
+Stripe's webhook events are forwarded to the gateway by the Stripe CLI container (D54), and Payment checks their
+signature with the CLI's webhook secret (`whsec_...`). Never paste the keys into chat or commit them.
+
+- Aspire:
+  ```bash
+  dotnet user-secrets --project src/AppHost set "Parameters:stripe-secret-key" "sk_test_..."
+  # the CLI's webhook secret is stable per key; print it once:
+  docker run --rm -e STRIPE_API_KEY="sk_test_..." stripe/stripe-cli:v1.56.4 listen --print-secret
+  dotnet user-secrets --project src/AppHost set "Parameters:stripe-webhook-secret" "whsec_..."
+  ```
+  The AppHost then starts the `stripe-cli` container and gives Payment both secrets.
+- Docker Compose: put the key into `deploy/compose/secrets/stripe_secret_key` (created empty by `init-secrets.sh`),
+  then write the webhook secret straight into its file and start with the `stripe` profile:
+  ```bash
+  docker compose -f deploy/compose/docker-compose.yml --profile stripe run --rm --entrypoint sh stripe-cli \
+    -c 'STRIPE_API_KEY="$(cat /run/secrets/stripe_secret_key)" stripe listen --print-secret' \
+    > deploy/compose/secrets/stripe_webhook_secret
+  docker compose -f deploy/compose/docker-compose.yml --profile stripe up -d
+  ```
+
+To pay, confirm the PaymentIntent with a [Stripe test card](https://docs.stripe.com/testing), e.g. with the Stripe
+CLI: `stripe payment_intents confirm pi_... --payment-method pm_card_visa` (declined: `pm_card_chargeDeclined`).
 
 ## Tests
 

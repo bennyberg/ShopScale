@@ -26,12 +26,12 @@ password() { openssl rand -hex 24; }
 
 # Postgres: one admin password, plus one login per service database (D42).
 write postgres_password "$(password)"
-for svc in user product order; do
+for svc in user product order payment; do
   write "${svc}_db_password" "$(password)"
 done
 
 # Connection strings use the service's own login (read back from the files, so they always match).
-for svc in user product order; do
+for svc in user product order payment; do
   pw=$(cat "$dir/${svc}_db_password")
   write "${svc}_db_connection" "Host=postgres;Port=5432;Database=shopscale_${svc};Username=${svc}_svc;Password=${pw}"
 done
@@ -46,6 +46,12 @@ write rabbitmq_conf "default_user = shopscale
 default_pass = ${rabbit_pw}
 "
 write rabbitmq_connection "amqp://shopscale:${rabbit_pw}@rabbitmq:5672"
+
+# Stripe test mode (D53): left empty, Payment uses the fake gateway. To use Stripe, put your
+# sk_test_... key into secrets/stripe_secret_key and the webhook secret into
+# secrets/stripe_webhook_secret (README: "Real Stripe payments").
+write stripe_secret_key ""
+write stripe_webhook_secret ""
 
 write jwt_private_key "$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
 write admin_password "Adm-$(openssl rand -hex 12)-9x"

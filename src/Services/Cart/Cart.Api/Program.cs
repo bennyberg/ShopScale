@@ -1,3 +1,5 @@
+using ShopScale.CartService.Messaging;
+using ShopScale.Contracts.Cart;
 using ShopScale.CartService.Cart;
 using ShopScale.CartService.Internal;
 using StackExchange.Redis;
@@ -32,6 +34,11 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
 });
 builder.Services.AddSingleton<CartStore>();
 builder.Services.AddHealthChecks().AddCheck<RedisHealthCheck>("redis");
+
+// RabbitMQ (ServiceDefaults), without outbox/inbox: Cart has no relational database. The checkout
+// saga's ClearCart arrives on queue "cart-commands".
+builder.AddMessaging("cart", bus =>
+    bus.AddConsumer<ClearCartConsumer>().Endpoint(e => e.Name = CartQueue.Name));
 
 var app = builder.Build();
 

@@ -11,7 +11,7 @@ namespace ShopScale.Gateway.Tests;
 /// </summary>
 public class GatewayFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    public static readonly string[] ServiceNames = ["user", "product", "cart", "order"];
+    public static readonly string[] ServiceNames = ["user", "product", "cart", "order", "payment"];
 
     public Dictionary<string, EchoBackend> Backends { get; } = ServiceNames.ToDictionary(s => s, s => new EchoBackend(s));
     public TestJwt Jwt { get; } = new();

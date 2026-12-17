@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
+using ShopScale.Contracts.Cart;
 using ShopScale.Contracts.Orders;
+using ShopScale.Contracts.Payments;
 using ShopScale.Contracts.Stock;
 using ShopScale.OrderService.Catalog;
 using ShopScale.OrderService.Checkout;
@@ -62,8 +64,23 @@ public class FakeStockService : IConsumer<ReserveStock>, IConsumer<ReleaseStock>
     public Task Consume(ConsumeContext<CommitStock> context) => Task.CompletedTask;
 }
 
+/// <summary>Stands in for the Payment service's command queue. Tests send its replies themselves.</summary>
+public class FakePaymentService : IConsumer<CreatePayment>, IConsumer<CancelPayment>, IConsumer<RefundPayment>
+{
+    public Task Consume(ConsumeContext<CreatePayment> context) => Task.CompletedTask;
+    public Task Consume(ConsumeContext<CancelPayment> context) => Task.CompletedTask;
+    public Task Consume(ConsumeContext<RefundPayment> context) => Task.CompletedTask;
+}
+
+/// <summary>Stands in for the Cart service's command queue.</summary>
+public class FakeCartService : IConsumer<ClearCart>
+{
+    public Task Consume(ConsumeContext<ClearCart> context) => Task.CompletedTask;
+}
+
 /// <summary>Subscribes to Order's events, like Notification will.</summary>
-public class OrderEventsListener : IConsumer<OrderCancelled>
+public class OrderEventsListener : IConsumer<OrderCancelled>, IConsumer<OrderConfirmed>
 {
     public Task Consume(ConsumeContext<OrderCancelled> context) => Task.CompletedTask;
+    public Task Consume(ConsumeContext<OrderConfirmed> context) => Task.CompletedTask;
 }
