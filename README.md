@@ -5,7 +5,7 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 **Status:** Phase 1 in progress. Done: User service (register, login, RS256 JWT + JWKS, refresh tokens),
 Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout, order
-history, cancel, admin status), shared ServiceDefaults, Aspire AppHost. Next: Gateway and Docker Compose.
+history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost. Next: Docker Compose.
 
 ## Prerequisites
 
@@ -32,6 +32,10 @@ ASPIRE_ALLOW_UNSECURED_TRANSPORT=true dotnet run --project src/AppHost --launch-
 ```
 
 The console prints a dashboard link (logs, traces, metrics, pgAdmin).
+
+**Clients use the gateway:** http://localhost:5080/api/... (e.g. `/api/auth/login`, `/api/products`,
+`/api/cart`, `/api/orders/checkout`). It checks tokens, applies rate limits and never exposes `/internal/**`.
+The services' own ports below are for development and debugging only.
 
 | Service | URL | Requests to try |
 |---|---|---|
