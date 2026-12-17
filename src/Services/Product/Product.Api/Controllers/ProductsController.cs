@@ -19,6 +19,9 @@ public class ProductsController(ProductDbContext db, TimeProvider clock) : Contr
     {
         var products = db.Products.AsNoTracking().Where(p => !p.IsDeleted);
 
+        if (query.ParsedIds.Count > 0)
+            products = products.Where(p => query.ParsedIds.Contains(p.Id)); // SQL: "Id" = ANY(@ids)
+
         if (!string.IsNullOrWhiteSpace(query.Category))
             products = products.Where(p => p.Categories.Any(c => c.Slug == query.Category));
 

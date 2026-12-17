@@ -67,6 +67,7 @@ An online store built as independently deployable microservices: users, product 
 | D27 | Stock in a separate **`Inventory`** table (`ProductId, Available, Reserved`, xmin concurrency token); `PUT /products/{id}/stock` **sets** `Available` | Stock updates don't conflict with catalog edits; Phase 2 reservations get their own home |
 | D28 | Product seeds a **sample catalog in Development** (`SeedSampleData`), only into an empty database | Browsing works immediately for demos and later steps |
 | D29 | The first **admin is created from configuration** (`Admin:Email`, `Admin:Password`) at User startup; existing accounts are promoted | Nothing hardcoded; works in every environment |
+| D30 | **Cart stores only `productId → qty`**; the frontend gets names/prices from Product's batch lookup `GET /products?ids=a,b,c` (≤ 100 ids). Cart accepts any product id; Order rejects unknown/deleted products at checkout | Keeps §9.6 (no Cart → Product call); Cart keeps working when Product is down |
 
 ---
 
@@ -152,7 +153,7 @@ GET  /.well-known/jwks.json        GET /.well-known/openid-configuration
 ### 6.2 Product Service — Postgres
 **Owns:** products, categories, inventory (`Available`, `Reserved` per product), stock reservations (keyed by OrderId).
 ```
-GET  /products?category=&search=&page=     GET /products/{id}
+GET  /products?category=&search=&ids=&page=&pageSize=     GET /products/{id}
 GET  /categories                           [admin] POST /categories   DELETE /categories/{id}
 [admin] POST /products   PUT /products/{id}   DELETE /products/{id}
 [admin] PUT  /products/{id}/stock
@@ -338,4 +339,3 @@ GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s
 - **Deployment target:** public VPS running k3s (leaning) vs. local Kubernetes + recorded demo. Decide at Phase 4 after measuring real RAM usage.
 - **Concurrent checkouts:** should a user be blocked from starting a second checkout while one is pending? Decide in Phase 2.
 - **Changing email in `PUT /users/me`:** not supported yet (only name/phone). Needs a uniqueness check and probably re-verification; it will publish `UserContactChanged` in Phase 2.
-- **Product display data in cart:** frontend fetches product details from Product, or Cart enriches responses? Decide in Phase 1.

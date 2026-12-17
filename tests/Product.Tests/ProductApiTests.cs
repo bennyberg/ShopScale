@@ -47,6 +47,28 @@ public class ProductApiTests(ProductApiFactory factory) : IClassFixture<ProductA
     }
 
     [Fact]
+    public async Task Ids_returns_only_the_requested_existing_products()
+    {
+        var a = await CreateProductAsync($"Batch A {Unique()}");
+        var b = await CreateProductAsync($"Batch B {Unique()}");
+        await CreateProductAsync($"Batch C {Unique()}");
+        var deleted = await CreateProductAsync($"Batch D {Unique()}");
+        await _admin.DeleteAsync($"/products/{deleted.Id}");
+
+        var result = await ListAsync($"?ids={a.Id},{b.Id},{deleted.Id},{Guid.NewGuid()}&pageSize=100");
+
+        Assert.Equal(new HashSet<Guid> { a.Id, b.Id }, result.Items.Select(p => p.Id).ToHashSet());
+    }
+
+    [Fact]
+    public async Task Invalid_id_in_ids_returns_400()
+    {
+        var response = await _anonymous.GetAsync("/products?ids=not-a-guid");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Invalid_page_size_returns_400()
     {
         var response = await _anonymous.GetAsync("/products?pageSize=500");
