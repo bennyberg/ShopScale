@@ -17,6 +17,7 @@ var postgres = builder.AddPostgres("postgres")
 
 var userDb = postgres.AddDatabase("UserDb", databaseName: "shopscale_user");
 var productDb = postgres.AddDatabase("ProductDb", databaseName: "shopscale_product");
+var orderDb = postgres.AddDatabase("OrderDb", databaseName: "shopscale_order");
 
 // Redis for carts (D5). Carts expire on their own, but a data volume keeps them across restarts.
 var cartRedis = builder.AddRedis("CartRedis")
@@ -49,19 +50,30 @@ var user = builder.AddDotnetProject("user", "../Services/User/User.Api/User.Api.
     .WithEnvironment("Admin__Password", adminPassword)
     .WithHttpHealthCheck("/health/ready");
 
-builder.AddDotnetProject("product", "../Services/Product/Product.Api/Product.Api.csproj")
+var product = builder.AddDotnetProject("product", "../Services/Product/Product.Api/Product.Api.csproj")
     .WithReference(productDb)
     .WaitFor(productDb)
     .WaitFor(user)                      // needs User's signing keys to validate tokens
     .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithHttpHealthCheck("/health/ready");
 
-builder.AddDotnetProject("cart", "../Services/Cart/Cart.Api/Cart.Api.csproj")
+var cart = builder.AddDotnetProject("cart", "../Services/Cart/Cart.Api/Cart.Api.csproj")
     .WithReference(cartRedis)           // injects ConnectionStrings__CartRedis
     .WaitFor(cartRedis)
     .WaitFor(user)
     .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithEnvironment("Internal__ApiKey", internalApiKey)
+    .WithHttpHealthCheck("/health/ready");
+
+builder.AddDotnetProject("order", "../Services/Order/Order.Api/Order.Api.csproj")
+    .WithReference(orderDb)
+    .WithReference(cart)                // service discovery: http://cart -> Cart's real URL
+    .WithReference(product)             // Phase 1 only: prices from Product (D33)
+    .WaitFor(orderDb)
+    .WaitFor(cart)
+    .WaitFor(product)
+    .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
+    .WithEnvironment("Internal__ApiKey", internalApiKey) // presented to Cart's /internal endpoint
     .WithHttpHealthCheck("/health/ready");
 
 builder.Build().Run();

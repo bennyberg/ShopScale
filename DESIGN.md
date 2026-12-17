@@ -70,6 +70,9 @@ An online store built as independently deployable microservices: users, product 
 | D30 | **Cart stores only `productId → qty`**; the frontend gets names/prices from Product's batch lookup `GET /products?ids=a,b,c` (≤ 100 ids). Cart accepts any product id; Order rejects unknown/deleted products at checkout | Keeps §9.6 (no Cart → Product call); Cart keeps working when Product is down |
 | D31 | `POST /cart/items` **adds** to the existing quantity; `PATCH` sets it. Limits: **50 lines, 99 per line** (configurable). Check-and-write runs as a **Redis Lua script** (atomic) | Matches "add to cart" twice; parallel requests can't exceed limits |
 | D32 | `/internal/**` endpoints: not routed by the gateway **and** require an `X-Internal-Api-Key` header (shared secret from config, constant-time compare, fail closed if unset) | Defense in depth; simple to explain |
+| D33 | **Phase 1 only:** Order prices checkout lines with one call to Product's batch lookup, behind `IProductPriceSource`. Phase 2 swaps the implementation for the `ProductCatalog` projection (D7) | Documented, temporary exception to §9.6; checkout code doesn't change when it ends |
+| D34 | **Idempotency-Key stored on the order**, unique per `(UserId, IdempotencyKey)`; a repeat returns the original order (202). The unique index settles parallel duplicates | Checkout has no body to compare; the database is the source of truth |
+| D35 | **Order status rules live on the `Order` entity**: customer cancels only `Submitted`/`AwaitingPayment` (repeat cancel is a no-op), admin moves only `Confirmed → Shipped → Delivered`; invalid changes → 409; xmin concurrency token | One place for the rules; final rules from day one, unit-tested |
 
 ---
 
@@ -188,6 +191,7 @@ POST /orders/{id}/cancel          # only allowed before payment succeeds
 [admin] PATCH /orders/{id}/status # Shipped, Delivered
 ```
 **Checkout:** fetch cart from Cart service (internal endpoint), price each line from the local `ProductCatalog` projection (reject unknown/deleted products), snapshot lines into the order, start the saga.
+Phase 1: prices come from Product's batch lookup (D33) and the order stays `Submitted`. Errors: empty cart, unavailable products or mixed currencies → 422; Cart/Product unreachable → 503. Idempotency: D34. Status rules: D35.
 **Projection table `ProductCatalog`:** `ProductId, Name, PriceCents, Currency, Version, IsDeleted`. Apply an event only if `event.Version > stored.Version`.
 **Publishes:** `OrderConfirmed`, `OrderCancelled`, `OrderShipped`
 **Consumes:** `ProductCreated`, `ProductPriceChanged`, `ProductDeleted`, saga replies (§7)
@@ -281,7 +285,7 @@ All messages are C# `record`s. Every message includes `MessageId` metadata via M
 3. **Retries:** immediate retries for transient errors, then delayed redelivery, then the `_error` queue. No infinite retries.
 4. **Versioned projections:** ignore events whose `Version` is ≤ the stored version.
 5. **Timeouts:** every saga wait state that depends on an external actor has a scheduled timeout.
-6. **No synchronous call chains:** the only service-to-service HTTP call is Order → Cart at checkout.
+6. **No synchronous call chains:** the only service-to-service HTTP call is Order → Cart at checkout. (Temporary Phase 1 exception: Order → Product for prices, D33.)
 
 ---
 
