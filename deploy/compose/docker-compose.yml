@@ -1,4 +1,4 @@
-# The whole ShopScale system (Phase 1), DESIGN.md D10.
+# The whole ShopScale system, DESIGN.md D10.
 #   ./deploy/compose/init-secrets.sh                                  (once)
 #   docker compose -f deploy/compose/docker-compose.yml up --build -d
 # Clients use only the gateway: http://localhost:8080/api/...
@@ -45,6 +45,25 @@ services:
       timeout: 3s
       retries: 20
 
+  rabbitmq:
+    # RabbitMQ 4.3 with the delayed-message-exchange (D45) and management plugins enabled.
+    image: masstransit/rabbitmq:4.3.3
+    restart: unless-stopped
+    # RabbitMQ keeps its data under its node name (rabbit@<hostname>). A fixed hostname means a
+    # recreated container finds its queues again in the volume.
+    hostname: rabbitmq
+    secrets:
+      # Generated config file with the user and password (D41), loaded from conf.d at startup.
+      - { source: rabbitmq_conf, target: /etc/rabbitmq/conf.d/20-shopscale.conf }
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
   # ---------- services (one image each, reachable only inside this network) ----------
   # The chiseled images have no shell, so they have no Compose health checks; services that
   # start before a dependency is ready exit and are restarted (restart: unless-stopped).
@@ -74,8 +93,14 @@ services:
       SeedSampleData: "true"   # demo catalog, only into an empty database (D28)
     secrets:
       - { source: product_db_connection, target: ConnectionStrings__ProductDb }
+      - { source: rabbitmq_connection, target: ConnectionStrings__RabbitMq }
     depends_on:
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      # Order's queue should exist before Product seeds and publishes the first events: RabbitMQ
+      # drops a message no queue is bound for. Only matters on a fresh volume; if it's lost,
+      # POST /api/products/republish fixes it (D46).
+      order: { condition: service_started }
 
   cart:
     <<: *dotnet-service
@@ -96,16 +121,16 @@ services:
     environment:
       <<: *dotnet-env
       Database__MigrateOnStartup: "true"
-      # Service discovery: logical names -> container addresses.
+      # Service discovery: logical name -> container address.
       services__cart__http__0: http://cart:8080
-      services__product__http__0: http://product:8080   # Phase 1 only (D33)
     secrets:
       - { source: order_db_connection, target: ConnectionStrings__OrderDb }
+      - { source: rabbitmq_connection, target: ConnectionStrings__RabbitMq }
       - { source: internal_api_key, target: Internal__ApiKey }
     depends_on:
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
       cart: { condition: service_started }
-      product: { condition: service_started }
 
   gateway:
     <<: *dotnet-service
@@ -137,6 +162,8 @@ secrets:
   order_db_connection: { file: ./secrets/order_db_connection }
   redis_password: { file: ./secrets/redis_password }
   cart_redis_connection: { file: ./secrets/cart_redis_connection }
+  rabbitmq_conf: { file: ./secrets/rabbitmq_conf }
+  rabbitmq_connection: { file: ./secrets/rabbitmq_connection }
   jwt_private_key: { file: ./secrets/jwt_private_key }
   admin_password: { file: ./secrets/admin_password }
   internal_api_key: { file: ./secrets/internal_api_key }
@@ -144,3 +171,4 @@ secrets:
 volumes:
   pgdata:
   redisdata:
+  rabbitdata:

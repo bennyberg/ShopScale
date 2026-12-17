@@ -24,6 +24,15 @@ var cartRedis = builder.AddRedis("CartRedis")
     .WithDataVolume()
     .WithLifetime(ContainerLifetime.Persistent);
 
+// RabbitMQ for events and commands between services (D3). The masstransit/rabbitmq image is
+// RabbitMQ with the delayed-message-exchange plugin (D45) and the management UI already enabled.
+// Aspire generates the password once and keeps it in user-secrets, like Postgres's.
+var rabbitMq = builder.AddRabbitMQ("RabbitMq")
+    .WithImage("masstransit/rabbitmq", "4.3.3")
+    .WithHttpEndpoint(targetPort: 15672, name: "management") // management UI, linked from the dashboard
+    .WithDataVolume()
+    .WithLifetime(ContainerLifetime.Persistent);
+
 // ---------- Secrets ----------
 
 // RS256 private key (PEM) for signing JWTs. Set it once with:
@@ -50,13 +59,6 @@ var user = builder.AddDotnetProject("user", "../Services/User/User.Api/User.Api.
     .WithEnvironment("Admin__Password", adminPassword)
     .WithHttpHealthCheck("/health/ready");
 
-var product = builder.AddDotnetProject("product", "../Services/Product/Product.Api/Product.Api.csproj")
-    .WithReference(productDb)
-    .WaitFor(productDb)
-    .WaitFor(user)                      // needs User's signing keys to validate tokens
-    .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
-    .WithHttpHealthCheck("/health/ready");
-
 var cart = builder.AddDotnetProject("cart", "../Services/Cart/Cart.Api/Cart.Api.csproj")
     .WithReference(cartRedis)           // injects ConnectionStrings__CartRedis
     .WaitFor(cartRedis)
@@ -67,13 +69,26 @@ var cart = builder.AddDotnetProject("cart", "../Services/Cart/Cart.Api/Cart.Api.
 
 var order = builder.AddDotnetProject("order", "../Services/Order/Order.Api/Order.Api.csproj")
     .WithReference(orderDb)
+    .WithReference(rabbitMq)            // Product's events fill Order's own price catalog (D43)
     .WithReference(cart)                // service discovery: http://cart -> Cart's real URL
-    .WithReference(product)             // Phase 1 only: prices from Product (D33)
     .WaitFor(orderDb)
+    .WaitFor(rabbitMq)
     .WaitFor(cart)
-    .WaitFor(product)
     .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithEnvironment("Internal__ApiKey", internalApiKey) // presented to Cart's /internal endpoint
+    .WithHttpHealthCheck("/health/ready");
+
+var product = builder.AddDotnetProject("product", "../Services/Product/Product.Api/Product.Api.csproj")
+    .WithReference(productDb)
+    .WithReference(rabbitMq)            // injects ConnectionStrings__RabbitMq
+    .WaitFor(productDb)
+    .WaitFor(rabbitMq)
+    .WaitFor(user)                      // needs User's signing keys to validate tokens
+    // Order's queue must exist before Product publishes its first events (seeding a fresh
+    // database): RabbitMQ drops a message no queue is bound for. Order's /health/ready includes
+    // MassTransit's bus check, so "healthy" means its queue is bound. Recovery: D46.
+    .WaitFor(order)
+    .WithEnvironment("Auth__Authority", user.GetEndpoint("http"))
     .WithHttpHealthCheck("/health/ready");
 
 // ---------- Gateway: the only entry point for clients (http://localhost:5080/api/...) ----------

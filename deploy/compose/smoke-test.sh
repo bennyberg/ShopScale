@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 1 "done" check (DESIGN.md §13): through the gateway only, a new user registers, logs in,
+# Phase 1 "done" check (DESIGN.md §13), still valid in Phase 2: through the gateway only, a new user registers, logs in,
 # browses products, builds a cart and creates an order. Needs curl and python3.
 #   ./deploy/compose/smoke-test.sh [gateway-url]     (default http://localhost:8080)
 set -euo pipefail

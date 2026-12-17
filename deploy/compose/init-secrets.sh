@@ -39,6 +39,14 @@ done
 write redis_password "$(password)"
 write cart_redis_connection "redis:6379,password=$(cat "$dir/redis_password")"
 
+# RabbitMQ: a config file the broker loads at startup, and the matching connection string.
+write rabbitmq_password "$(password)"
+rabbit_pw=$(cat "$dir/rabbitmq_password")
+write rabbitmq_conf "default_user = shopscale
+default_pass = ${rabbit_pw}
+"
+write rabbitmq_connection "amqp://shopscale:${rabbit_pw}@rabbitmq:5672"
+
 write jwt_private_key "$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
 write admin_password "Adm-$(openssl rand -hex 12)-9x"
 write internal_api_key "$(openssl rand -hex 32)"

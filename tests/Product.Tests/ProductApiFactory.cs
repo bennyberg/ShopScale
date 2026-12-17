@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using MassTransit;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using ShopScale.Testing;
 using Testcontainers.PostgreSql;
 
@@ -8,7 +10,8 @@ namespace ShopScale.Product.Tests;
 
 /// <summary>
 /// Runs Product.Api in memory against a throwaway Postgres, with tokens signed by a test key
-/// instead of the real User service (see <see cref="TestJwt"/>).
+/// instead of the real User service (see <see cref="TestJwt"/>). RabbitMQ is replaced by
+/// MassTransit's in-memory test harness; the outbox still runs for real, in Postgres.
 /// </summary>
 public class ProductApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -24,7 +27,13 @@ public class ProductApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("ConnectionStrings:ProductDb", _postgres.GetConnectionString());
         builder.UseSetting("SeedSampleData", "false"); // tests create their own data
         builder.UseSetting("Auth:Authority", TestJwt.Authority);
-        builder.ConfigureTestServices(Jwt.ConfigureJwtBearer);
+        // Required by AddMessaging, never connected to: the test harness replaces the transport.
+        builder.UseSetting("ConnectionStrings:RabbitMq", "amqp://unused:unused@localhost:5672");
+        builder.ConfigureTestServices(services =>
+        {
+            Jwt.ConfigureJwtBearer(services);
+            services.AddShopScaleTestHarness();
+        });
     }
 
     public string CreateToken(params string[] roles) => Jwt.CreateToken(roles);

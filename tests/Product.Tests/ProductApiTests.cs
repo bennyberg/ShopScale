@@ -5,7 +5,7 @@ using ShopScale.ProductService.Contracts;
 
 namespace ShopScale.Product.Tests;
 
-public class ProductApiTests(ProductApiFactory factory) : IClassFixture<ProductApiFactory>
+public partial class ProductApiTests(ProductApiFactory factory) : IClassFixture<ProductApiFactory>
 {
     private readonly HttpClient _anonymous = factory.CreateClient();
     private readonly HttpClient _admin = Authorized(factory, "admin", "customer");

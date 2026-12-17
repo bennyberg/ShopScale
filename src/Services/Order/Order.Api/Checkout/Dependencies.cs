@@ -11,16 +11,16 @@ public interface ICartClient
 }
 
 /// <summary>
-/// Current name and price per product. Phase 1: <see cref="HttpProductPriceSource"/> asks Product.
-/// Phase 2: replaced by the local ProductCatalog projection (D7, D33); checkout code stays the same.
-/// Products that don't exist or are deleted are simply missing from the result.
+/// Current name and price per product, from Order's local catalog projection
+/// (<see cref="Catalog.ProjectionPriceSource"/>, D43). Products that don't exist or are deleted
+/// are simply missing from the result.
 /// </summary>
 public interface IProductPriceSource
 {
     Task<IReadOnlyDictionary<Guid, ProductPrice>> GetPricesAsync(IReadOnlyCollection<Guid> productIds, CancellationToken ct);
 }
 
-/// <summary>Thrown when Cart or Product can't be reached or answers with an error.</summary>
+/// <summary>Thrown when a service Order calls (Cart) can't be reached or answers with an error.</summary>
 public class DependencyUnavailableException(string service, Exception? inner = null)
     : Exception($"The {service} service is unavailable.", inner)
 {

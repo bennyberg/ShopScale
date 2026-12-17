@@ -1,0 +1,9 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Message contracts ONLY: records, no logic, no dependencies (DESIGN.md §4, §8).
+       This is the only code shared between services (besides ServiceDefaults). -->
+  <PropertyGroup>
+    <RootNamespace>ShopScale.Contracts</RootNamespace>
+  </PropertyGroup>
+
+</Project>

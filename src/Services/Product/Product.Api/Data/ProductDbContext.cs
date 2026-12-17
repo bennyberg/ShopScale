@@ -1,3 +1,4 @@
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using ShopScale.ProductService.Domain;
 
@@ -11,6 +12,11 @@ public class ProductDbContext(DbContextOptions<ProductDbContext> options) : DbCo
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
+        // MassTransit's transactional outbox + inbox tables (D44).
+        builder.AddInboxStateEntity();
+        builder.AddOutboxMessageEntity();
+        builder.AddOutboxStateEntity();
+
         builder.Entity<Product>(p =>
         {
             p.Property(x => x.Name).HasMaxLength(200);
