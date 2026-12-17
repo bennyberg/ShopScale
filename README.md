@@ -113,8 +113,22 @@ signature with the CLI's webhook secret (`whsec_...`). Never paste the keys into
   docker compose -f deploy/compose/docker-compose.yml --profile stripe up -d
   ```
 
-To pay, confirm the PaymentIntent with a [Stripe test card](https://docs.stripe.com/testing), e.g. with the Stripe
-CLI: `stripe payment_intents confirm pi_... --payment-method pm_card_visa` (declined: `pm_card_chargeDeclined`).
+To pay, confirm the PaymentIntent with a [Stripe test card](https://docs.stripe.com/testing). In a real shop, Stripe's
+payment form in the browser would do this. ShopScale has no frontend yet, so you confirm it with the Stripe CLI:
+
+1. Find the PaymentIntent id. `GET /api/payments/order/{orderId}` returns a `clientSecret` such as
+   `pi_3Qabc_secret_xyz`. The id is the part before `_secret_`: `pi_3Qabc`.
+2. Confirm it with a test payment method: `pm_card_visa` (the card `4242 4242 4242 4242`, always succeeds) or
+   `pm_card_chargeDeclined` (always declined). If the Stripe CLI isn't installed, run it in a one-off container:
+   ```bash
+   read -rs STRIPE_API_KEY && export STRIPE_API_KEY   # paste the sk_test_ key; it isn't echoed
+   docker run --rm -e STRIPE_API_KEY stripe/stripe-cli:v1.56.4 \
+     payment_intents confirm pi_3Qabc --payment-method pm_card_visa
+   ```
+   `-e STRIPE_API_KEY` with no value copies the variable from your shell, so the key never appears on the command line.
+
+Stripe then sends the webhook, the `stripe-cli` container forwards it, and `GET /api/orders/{orderId}` shows
+`Confirmed` (or `Cancelled` for the declined card).
 
 ## Tests
 
