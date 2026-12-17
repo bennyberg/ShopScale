@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # Local environment files (secrets)
 .env
+
+# Docker Compose secrets (created by deploy/compose/init-secrets.sh)
+deploy/compose/secrets/
