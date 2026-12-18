@@ -16,4 +16,19 @@ public class LogCapture : ILogEventSink
 
     public static IReadOnlyList<LogEvent> WithProperty(string name, string value) =>
         [.. Events.Where(e => e.Properties.TryGetValue(name, out var v) && v.ToString().Trim('"') == value)];
+
+    /// <summary>
+    /// Waits until a line with the property matches, and returns the lines with the property. Some lines
+    /// are written just after the harness reports the message consumed (the filter's "Handled" line).
+    /// </summary>
+    public static async Task<IReadOnlyList<LogEvent>> WaitForAsync(string name, string value, Func<LogEvent, bool> match, int seconds = 10)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
+        while (true)
+        {
+            var events = WithProperty(name, value);
+            if (events.Any(match) || DateTime.UtcNow > deadline) return events;
+            await Task.Delay(50);
+        }
+    }
 }

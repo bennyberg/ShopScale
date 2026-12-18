@@ -1,0 +1,12 @@
+# Loads the ShopScale dashboards (JSON files in observability/grafana/dashboards) at startup
+# (DESIGN.md D62). They're read-only in Grafana: change the JSON in the repo instead.
+apiVersion: 1
+
+providers:
+  - name: shopscale
+    folder: ShopScale
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

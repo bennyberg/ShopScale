@@ -69,6 +69,7 @@ public class CheckoutStateMachine : MassTransitStateMachine<CheckoutState>
         Initially(
             When(OrderSubmitted)
                 .ThenAsync(ctx => UpdateOrderAsync(ctx, (order, now) => order.TryStartReservingStock(now)))
+                .Then(ctx => Metrics(ctx).Started())
                 .Send(StockQueue.Address, ctx => new ReserveStock(ctx.Message.OrderId, ctx.Message.Items))
                 .TransitionTo(ReservingStock),
             // The customer cancelled before the saga even started: nothing was reserved yet.
@@ -134,7 +135,8 @@ public class CheckoutStateMachine : MassTransitStateMachine<CheckoutState>
                 .Send(StockQueue.Address, ctx => new ReleaseStock(ctx.Saga.CorrelationId)),
             // Money arrived for a cancelled order (paid just before a timeout or cancel): refund it (§7).
             When(PaymentSucceeded)
-                .Send(PaymentQueue.Address, ctx => new RefundPayment(ctx.Saga.CorrelationId)),
+                .Send(PaymentQueue.Address, ctx => new RefundPayment(ctx.Saga.CorrelationId))
+                .Then(ctx => Metrics(ctx).Refunded()),
             Ignore(PaymentFailed),
             Ignore(StockReservationFailed),
             Ignore(OrderSubmitted),
@@ -193,6 +195,7 @@ public class CheckoutStateMachine : MassTransitStateMachine<CheckoutState>
         await ctx.Publish(new OrderConfirmed(order.Id, order.UserId, order.TotalCents, order.Currency,
             order.Lines.Select(l => new OrderConfirmedItem(l.ProductId, l.Name, l.Qty, l.UnitPriceCents)).ToList()),
             ctx.CancellationToken);
+        Metrics(ctx).Confirmed();
     }
 
     private static async Task CancelOrderAsync<T>(BehaviorContext<CheckoutState, T> ctx, string reason) where T : class
@@ -200,6 +203,11 @@ public class CheckoutStateMachine : MassTransitStateMachine<CheckoutState>
         var order = await UpdateOrderAsync(ctx, (order, now) => order.TryCancel(reason, now));
         // Published through the outbox, with the status change: for Notification (2d) and anyone else.
         if (order is not null)
+        {
             await ctx.Publish(new OrderCancelled(order.Id, order.UserId, reason));
+            Metrics(ctx).Cancelled(reason);
+        }
     }
+
+    private static CheckoutMetrics Metrics(SagaConsumeContext<CheckoutState> ctx) => ctx.GetServiceOrCreateInstance<CheckoutMetrics>();
 }

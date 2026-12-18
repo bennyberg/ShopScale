@@ -99,6 +99,7 @@ An online store built as independently deployable microservices: users, product 
 | D59 | **Order emails have a plain-text and a simple HTML part**, built in C# (no template library); everything from outside is HTML-encoded. Sent over SMTP with MailKit (MIT); Mailpit (`axllent/mailpit`) in Aspire and Compose. `NotificationLog` has one row per (Kind, OrderId): checked before sending, added after; the email is sent before the commit, so delivery is at-least-once (a rare duplicate rather than a lost email) | Readable in Mailpit without a dependency; sending can't be part of a database transaction, and a lost email is worse than a duplicate |
 | D60 | **Telemetry pipeline (Phase 3):** every service sends OTLP to one **OpenTelemetry Collector**, which forwards traces to **Tempo**, metrics to Prometheus (its OTLP receiver) and logs to Loki (its OTLP endpoint); Grafana (login required, §10) has all three as linked data sources. Tempo instead of Jaeger (D11 allows either). **OrderId/UserId**: order messages implement `IOrderMessage` (Contracts, excluded from the RabbitMQ topology); a consume filter adds `OrderId` to log lines and the span (`order.id`) and writes one "Handled {MessageType}" line per message; HTTP middleware adds `UserId` (`user.id`, from the token) and `OrderId` from an `{orderId}` route value, also to the request summary line | One address for the services; everything in one UI with logs↔traces links; a checkout is found by `{ span.order.id = "..." }` in Tempo and `\| OrderId = "..."` in Loki |
 | D61 | **The payment outcome links to the checkout trace.** Payment stores the trace context of the CreatePayment handling with the payment; the webhook/simulate request adds an OpenTelemetry span link to it. A checkout is two traces: the checkout request (gateway → Order → Cart → saga → Product → Payment) and the payment outcome (→ Payment → saga → Product, Cart → Notification), joined by the link | The outcome comes minutes later from Stripe: a link says "caused by" without a trace that lasts minutes |
+| D62 | **Dashboards and checkout metrics (Phase 3b):** three Grafana dashboards provisioned from JSON files in the repo (folder ShopScale, read-only in the UI): **Services** (rate, 5xx share, p95 per service and route, memory), **Messaging** (queue depth, `_error` queues, queues without a consumer, handled/failed messages per type) and **Checkout**. Order's meter `ShopScale.Order` has counters `shopscale.checkout.started/confirmed/cancelled{reason}/refunds` and a gauge `shopscale.checkout.sagas{state}` that a background service fills from a `GROUP BY CurrentState` query every 15 s (index on `CurrentState`). Cancel reasons are mapped to four fixed labels (out_of_stock, payment_timeout, payment_failed, customer); every counter series is reported at 0 at start-up so `increase()` doesn't miss the first one. Prometheus scrapes RabbitMQ's built-in `rabbitmq_prometheus` endpoint for queue depth and consumers | The gauge counts saga rows, so it is right after restarts and with several Order instances; counters show the flow over time. Caveat: a counter increments inside the saga step, so a step that fails and is retried can count twice: fine for dashboards, not for accounting. RabbitMQ already knows queue depth: no code needed |
 
 ---
 
@@ -335,7 +336,7 @@ All messages are C# `record`s. Every message includes `MessageId` metadata via M
 - Trace context propagates through HTTP **and** RabbitMQ, so the checkout request appears as a single trace across services; the later payment outcome is a second trace linked to it (D61).
 - Every log line includes `TraceId` and, where relevant, `OrderId`/`UserId` (D60). Spans carry `order.id`/`user.id`.
 - Compose: services → OpenTelemetry Collector → Tempo / Prometheus / Loki → Grafana (D60). Aspire keeps its own dashboard for development.
-- Dashboards: request rate/latency/errors per service, queue depth, saga state counts, failed-message count.
+- Dashboards (D62, Compose, Grafana folder ShopScale): **Services** (request rate, 5xx share, p95 latency per service and route, memory), **Messaging** (queue depth, `_error` queues, queues without a consumer, handled/failed messages), **Checkout** (sagas by state, checkouts per minute, cancellations by reason, refunds). Edit the JSON in `deploy/compose/observability/grafana/dashboards/`, not in the UI.
 
 ---
 
@@ -364,7 +365,7 @@ RabbitMQ + MassTransit (with outbox) in all services; Contracts project; product
 
 ### Phase 3 — Observability
 Prometheus, Grafana, Loki, Tempo in Compose (D60); dashboards; end-to-end tracing across HTTP and messaging.
-3a: telemetry pipeline, OrderId/UserId on logs and spans, payment-outcome link (D61). 3b: dashboards.
+3a: telemetry pipeline, OrderId/UserId on logs and spans, payment-outcome link (D61). 3b: dashboards and checkout metrics (D62). **Done.**
 **Done when:** one checkout is visible as a single trace across all involved services, and logs are searchable by OrderId in Grafana.
 
 ### Phase 4 — CI/CD & Production
@@ -379,4 +380,6 @@ GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s
 - **Concurrent checkouts:** should a user be blocked from starting a second checkout while one is pending? Decide in Phase 2.
 - **Changing email in `PUT /users/me`:** not supported yet (only name/phone). Needs a uniqueness check and probably re-verification; it would publish `UserContactChanged` like a name/phone change (D57).
 - **Deleting an account:** no endpoint yet. `UserDeleted` (with `Version`) is defined and Notification already handles it (erases the contact); User would publish it, and other services' data for that user needs a decision (keep orders, anonymise?).
+- **Alerts:** none yet (decided in Phase 3b). Candidates for Phase 4: a message in an `_error` queue, a queue without a consumer, 5xx share above a threshold, sagas stuck in AwaitingPayment; where to send them (email via Mailpit/real SMTP, Slack?) is open.
+- **Saga tests and the real repository:** MassTransit's test harness swaps the EF saga repository for an in-memory one, so the saga tests don't exercise the Postgres repository or its locking (D50). A test with the real repository (Testcontainers Postgres) would close the gap.
 - **`OrderShipped`:** no shipping step exists yet; Notification will send a "shipped" email once Order publishes it.

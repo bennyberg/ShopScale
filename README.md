@@ -3,7 +3,7 @@
 An e-commerce platform built as .NET 10 microservices: a portfolio project.
 Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
-**Status:** Phases 1 and 2 complete; Phase 3 in progress. Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1–3 complete. Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -14,8 +14,9 @@ out of the cart; a declined card or a timeout cancels it and releases the stock.
 keys a fake gateway is used (see "Payments" below).
 The Notification service emails the customer when an order is confirmed or cancelled (Mailpit locally, see
 "Emails" below); it keeps its own copy of users' contact details from User's events.
-Phase 3 so far: logs, traces and metrics from every service flow into Grafana (Compose), and a checkout's logs and
-traces can be found by its OrderId (see "Observability" below). Next: dashboards.
+Phase 3: logs, traces and metrics from every service flow into Grafana (Compose), a checkout's logs and traces can
+be found by its OrderId, and dashboards show the services, the message queues and the checkouts (see "Observability"
+below).
 
 ## Prerequisites
 
@@ -164,6 +165,18 @@ Follow one order (Grafana → Explore):
   trace. Other filters: `| UserId = "<UserId>"`, `{service_name="payment"}`, `|= "error"`.
 - **Metrics** (data source Prometheus), e.g. requests per second per service:
   `sum by (job) (rate(http_server_request_duration_seconds_count[5m]))`.
+
+Dashboards (Grafana → Dashboards → folder **ShopScale**):
+
+- **Services**: requests per second, 5xx share and p95 latency per service and per route; memory. Pick one service
+  at the top.
+- **Messaging**: messages waiting per queue, messages in `_error` queues (failed after all retries: should be 0),
+  queues without a consumer, messages handled and failed per message type.
+- **Checkout**: sagas awaiting payment / reserving stock right now, checkouts started, confirmed and cancelled per
+  minute, cancellations by reason, refunds.
+
+They are files in `deploy/compose/observability/grafana/dashboards/` and read-only in Grafana: change the JSON and
+restart Grafana. Metrics arrive every 15 s, so a new checkout shows up after up to half a minute.
 
 ## Tests
 
