@@ -12,5 +12,13 @@ storage:
     # OTLP pushes can arrive slightly out of order (batching); accept them.
     out_of_order_time_window: 30m
 
-# Nothing is scraped yet; Phase 3b adds RabbitMQ's metrics (queue depth).
-scrape_configs: []
+scrape_configs:
+  # RabbitMQ's built-in Prometheus endpoint (plugin enabled in the image): messages per queue
+  # (queue depth, _error queues) and consumers per queue. "detailed" + these families = per-queue
+  # numbers without the much larger per-object output.
+  - job_name: rabbitmq
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics, queue_consumer_count]
+    static_configs:
+      - targets: ["rabbitmq:15692"]

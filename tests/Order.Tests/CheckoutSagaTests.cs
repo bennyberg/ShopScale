@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using MassTransit.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using ShopScale.Contracts;
 using ShopScale.Contracts.Cart;
 using ShopScale.Contracts.Orders;
 using ShopScale.Contracts.Payments;
@@ -10,6 +12,7 @@ using ShopScale.Contracts.Stock;
 using ShopScale.OrderService.Checkout;
 using ShopScale.OrderService.Checkout.Saga;
 using ShopScale.OrderService.Contracts;
+using ShopScale.OrderService.Data;
 using ShopScale.OrderService.Domain;
 using ShopScale.Testing;
 
@@ -201,6 +204,70 @@ public class CheckoutSagaTests(OrderApiFactory factory) : IClassFixture<OrderApi
 
     // ---------- helpers ----------
 
+    [Fact]
+    public async Task Metrics_count_started_confirmed_and_cancelled_by_reason()
+    {
+        using var metrics = new MetricCapture(CheckoutMetrics.MeterName, factory.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>());
+        var paid = await AwaitingPaymentAsync(NewCustomer().Client);
+        var declined = await AwaitingPaymentAsync(NewCustomer().Client);
+
+        await Harness.Bus.Publish(new PaymentSucceeded(paid, "pi_test"));
+        await Harness.Bus.Publish(new PaymentFailed(declined, "Your card was declined."));
+        await factory.WaitForStatusAsync(paid, OrderStatus.Confirmed);
+        await factory.WaitForStatusAsync(declined, OrderStatus.Cancelled);
+
+        Assert.Equal(2, metrics.Sum("shopscale.checkout.started"));
+        Assert.Equal(1, metrics.Sum("shopscale.checkout.confirmed"));
+        Assert.Equal(1, metrics.Sum("shopscale.checkout.cancelled", "reason", "payment_failed"));
+        Assert.Equal(1, metrics.Sum("shopscale.checkout.cancelled"));
+    }
+
+    [Fact]
+    public async Task Gauge_reports_every_saga_state_from_the_database()
+    {
+        // Rows written straight into "CheckoutSaga": the test harness keeps the saga itself in
+        // memory, but the sampler reads the table, as in production.
+        using var metrics = new MetricCapture(CheckoutMetrics.MeterName, factory.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>());
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
+            db.Set<CheckoutState>().Where(x => true).ExecuteDelete();
+            foreach (var state in new[] { "AwaitingPayment", "AwaitingPayment", "Confirmed" })
+                db.Add(new CheckoutState { CorrelationId = Guid.NewGuid(), CurrentState = state, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        await factory.Services.GetRequiredService<CheckoutStateSampler>().RefreshAsync(CancellationToken.None);
+        var byState = metrics.Observe("shopscale.checkout.sagas", "state");
+
+        // Every state is reported, 0 included, so a dashboard shows 0 instead of "no data".
+        Assert.Equal(new Dictionary<string, long> { ["ReservingStock"] = 0, ["AwaitingPayment"] = 2, ["Confirmed"] = 1, ["Cancelled"] = 0 }, byState);
+    }
+
+    [Fact]
+    public void Every_counter_series_is_reported_at_zero_from_the_start()
+    {
+        // Prometheus can't see a series' first increment if its first sample is already 1.
+        using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        var meterFactory = services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>();
+        using var metrics = new MetricCapture(CheckoutMetrics.MeterName, meterFactory);
+
+        new CheckoutMetrics(meterFactory).ReportZeros();
+
+        foreach (var counter in new[] { "shopscale.checkout.started", "shopscale.checkout.confirmed", "shopscale.checkout.refunds" })
+            Assert.True(metrics.Reported(counter), counter);
+        foreach (var reason in CheckoutMetrics.ReasonCategories)
+            Assert.True(metrics.Reported("shopscale.checkout.cancelled", "reason", reason), reason);
+    }
+
+    [Theory]
+    [InlineData(CheckoutStateMachine.OutOfStockReason, "out_of_stock")]
+    [InlineData(CheckoutStateMachine.PaymentTimeoutReason, "payment_timeout")]
+    [InlineData("Payment failed: Card declined", "payment_failed")]
+    [InlineData("Cancelled by customer", "customer")]
+    public void Cancel_reasons_become_a_few_fixed_label_values(string reason, string category) =>
+        Assert.Equal(category, CheckoutMetrics.ReasonCategory(reason));
+
     private async Task<Guid> AwaitingPaymentAsync(HttpClient client)
     {
         var orderId = await ReservingAsync(client);
@@ -243,19 +310,7 @@ public class CheckoutSagaTests(OrderApiFactory factory) : IClassFixture<OrderApi
     internal static Task<T> ReceivedAsync<T>(ITestHarness harness, Guid orderId) where T : class =>
         harness.ConsumedAsync<T>(m => OrderIdOf(m) == orderId);
 
-    internal static Guid OrderIdOf(object message) => message switch
-    {
-        ReserveStock m => m.OrderId,
-        ReleaseStock m => m.OrderId,
-        CommitStock m => m.OrderId,
-        CreatePayment m => m.OrderId,
-        CancelPayment m => m.OrderId,
-        RefundPayment m => m.OrderId,
-        ClearCart m => m.OrderId,
-        OrderCancelled m => m.OrderId,
-        OrderConfirmed m => m.OrderId,
-        _ => Guid.Empty,
-    };
+    internal static Guid OrderIdOf(object message) => message is IOrderMessage m ? m.OrderId : Guid.Empty;
 }
 
 /// <summary>Same app with a 2-second payment timeout.</summary>

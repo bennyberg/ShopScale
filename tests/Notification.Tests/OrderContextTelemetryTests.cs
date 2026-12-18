@@ -17,12 +17,12 @@ public class OrderContextTelemetryTests(NotificationApiFactory factory) : IClass
 
         await factory.PublishAsync(new OrderCancelled(orderId, userId, "Cancelled by customer"));
 
-        // The consumer's own line ("Sent OrderCancelled for order ...").
-        var logs = LogCapture.WithProperty("OrderId", orderId.ToString());
+        // The per-message summary line (D60), written by the filter just after the consumer returns.
+        static bool Handled(Serilog.Events.LogEvent e) => e.MessageTemplate.Text.StartsWith("Handled {MessageType}")
+            && e.Properties["MessageType"].ToString() == "\"OrderCancelled\"";
+        var logs = await LogCapture.WaitForAsync("OrderId", orderId.ToString(), Handled);
         Assert.Contains(logs, e => e.MessageTemplate.Text.StartsWith("Sent {Kind}"));
-        // The per-message summary line (D60).
-        Assert.Contains(logs, e => e.MessageTemplate.Text.StartsWith("Handled {MessageType}")
-            && e.Properties["MessageType"].ToString() == "\"OrderCancelled\"");
+        Assert.Contains(logs, Handled);
         await spans.WithTagAsync("order.id", orderId.ToString());
     }
 }

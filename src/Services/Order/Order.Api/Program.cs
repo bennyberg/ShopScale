@@ -21,7 +21,12 @@ builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.AddDbContext<OrderDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("OrderDb")));
-builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddNpgsql());
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing.AddNpgsql())
+    .WithMetrics(metrics => metrics.AddMeter(CheckoutMetrics.MeterName)); // checkout metrics (D62)
+builder.Services.AddSingleton<CheckoutMetrics>();
+builder.Services.AddSingleton<CheckoutStateSampler>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<CheckoutStateSampler>());
 builder.Services.AddHealthChecks().AddDbContextCheck<OrderDbContext>("database");
 
 // RabbitMQ + outbox/inbox (ServiceDefaults). Product's events keep the local price catalog

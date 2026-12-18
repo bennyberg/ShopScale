@@ -28,5 +28,6 @@ public class CheckoutStateMap : SagaClassMap<CheckoutState>
     {
         entity.ToTable("CheckoutSaga");
         entity.Property(x => x.CurrentState).HasMaxLength(64);
+        entity.HasIndex(x => x.CurrentState); // counted every 15 s for the dashboard (D62)
     }
 }

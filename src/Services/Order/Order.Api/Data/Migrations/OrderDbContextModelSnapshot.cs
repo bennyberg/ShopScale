@@ -250,6 +250,8 @@ namespace ShopScale.OrderService.Data.Migrations
 
                     b.HasKey("CorrelationId");
 
+                    b.HasIndex("CurrentState");
+
                     b.ToTable("CheckoutSaga", (string)null);
                 });
 
