@@ -21,5 +21,8 @@
     <p class="stock" [class.out]="p.available === 0">
       {{ p.available > 0 ? p.available + ' in stock' : 'Out of stock' }}
     </p>
+    <button mat-flat-button [disabled]="p.available === 0 || adding()" (click)="addToCart()">
+      <mat-icon>add_shopping_cart</mat-icon> Add to cart
+    </button>
   </article>
 }

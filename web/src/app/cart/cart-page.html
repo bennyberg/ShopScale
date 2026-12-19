@@ -1,0 +1,65 @@
+<h1>Your cart</h1>
+
+@if (products.isLoading()) {
+  <mat-progress-bar mode="indeterminate" />
+}
+
+@if (error()) {
+  <p class="error" role="alert">{{ error() }}</p>
+}
+
+@if (lines().length === 0) {
+  <p class="message">Your cart is empty. <a routerLink="/">Browse products</a></p>
+} @else {
+  <ul class="lines">
+    @for (line of lines(); track line.productId) {
+      <li>
+        @if (line.product; as p) {
+          <a class="name" [routerLink]="['/products', p.id]">{{ p.name }}</a>
+          <span class="unit">{{ p.priceCents | money: p.currency }}</span>
+        } @else {
+          <span class="name gone">No longer available</span>
+          <span class="unit"></span>
+        }
+
+        <span class="qty">
+          <button
+            mat-icon-button
+            aria-label="One less"
+            [disabled]="line.qty <= 1"
+            (click)="setQuantity(line, line.qty - 1)"
+          >
+            <mat-icon>remove</mat-icon>
+          </button>
+          <span class="count">{{ line.qty }}</span>
+          <button
+            mat-icon-button
+            aria-label="One more"
+            [disabled]="line.qty >= maxPerLine || !line.product"
+            (click)="setQuantity(line, line.qty + 1)"
+          >
+            <mat-icon>add</mat-icon>
+          </button>
+        </span>
+
+        <span class="total">
+          @if (line.product; as p) {
+            {{ p.priceCents * line.qty | money: p.currency }}
+          }
+        </span>
+
+        <button mat-icon-button aria-label="Remove" (click)="remove(line)">
+          <mat-icon>delete</mat-icon>
+        </button>
+      </li>
+    }
+  </ul>
+
+  <div class="summary">
+    @for (t of totals(); track t.currency) {
+      <p class="sum">Total: {{ t.cents | money: t.currency }}</p>
+    }
+    <!-- Checkout and payment come in the storefront's next step. -->
+    <button mat-flat-button disabled>Checkout (coming soon)</button>
+  </div>
+}

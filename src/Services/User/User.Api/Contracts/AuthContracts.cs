@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace ShopScale.User.Api.Contracts;
 
@@ -16,6 +17,10 @@ public record LoginRequest(
     [Required] string Email,
     [Required] string Password);
 
-public record RefreshRequest([Required] string RefreshToken);
+/// <summary>Body of /auth/refresh and /auth/logout. Empty for browsers that use the cookie (D70).</summary>
+public record RefreshRequest(string? RefreshToken);
 
-public record TokenResponse(string AccessToken, string RefreshToken);
+/// <summary>RefreshToken is left out (null, not written) when it was set as a cookie instead (D70).</summary>
+public record TokenResponse(
+    string AccessToken,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RefreshToken);
