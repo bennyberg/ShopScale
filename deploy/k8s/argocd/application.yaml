@@ -1,0 +1,24 @@
+# What Argo CD deploys (D77): the local overlay from main, into namespace shopscale.
+# CI commits new image tags to that overlay after each build of main, so a push to main deploys.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shopscale
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:bennyberg/e-commerce-platform.git
+    targetRevision: main
+    path: deploy/k8s/overlays/local
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shopscale
+  syncPolicy:
+    automated:
+      prune: true    # a resource removed from git is removed from the cluster
+      selfHeal: true # a change made by hand with kubectl is put back to what git says
+    syncOptions:
+      # Same as up.sh: no "last-applied" copy (the dashboards ConfigMap is too big for it), and
+      # fields other tools own, like the replicas the autoscalers set, are left alone.
+      - ServerSideApply=true

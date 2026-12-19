@@ -1,0 +1,35 @@
+# Argo CD (D77): runs in the local cluster and keeps namespace shopscale in step with
+# deploy/k8s/overlays/local on main. up.sh applies this with server-side apply (the CRDs are too
+# big for the client-side "last-applied" annotation), then application.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: argocd
+
+resources:
+  - namespace.yaml
+  # The official install, pinned to one release.
+  - https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml
+  - ingress.yaml
+
+patches:
+  # TLS ends at Traefik, so the UI is served over plain HTTP inside the cluster.
+  - target: { kind: ConfigMap, name: argocd-cmd-params-cm }
+    patch: |
+      - op: add
+        path: /data
+        value:
+          server.insecure: "true"
+  # Look at git every minute instead of every 3 (GitHub can't call a webhook on this laptop).
+  - target: { kind: ConfigMap, name: argocd-cm }
+    patch: |
+      - op: add
+        path: /data
+        value:
+          timeout.reconciliation: 60s
+  # Not used here, so they don't run: Dex (single sign-on), notifications, ApplicationSets.
+  - target: { kind: Deployment, name: argocd-dex-server|argocd-notifications-controller|argocd-applicationset-controller }
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 0

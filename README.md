@@ -204,12 +204,22 @@ The same system on a local Kubernetes cluster: [k3d](https://k3d.io) runs k3s in
 `deploy/k8s/` (Kustomize: `base/` for everything, `overlays/local/` for this cluster). The cluster pulls the images
 CI pushed to GHCR, so it runs what `main` built, not your local changes.
 
+Deploys are GitOps (D77): **Argo CD** runs in the cluster and applies `deploy/k8s/overlays/local` from `main` on
+GitHub. After CI builds new images on `main`, it commits their commit SHA into that overlay; Argo CD notices within a
+minute and rolls the new pods out. So a merged PR reaches the cluster by itself, and reverting the
+"Deploy … to the local cluster" commit rolls it back. Changes made with `kubectl` to anything Argo CD manages are
+undone (self-heal); change the files and merge instead.
+
 1. Install k3d (one binary; Linux/WSL): download `k3d-linux-amd64` from the
    [k3d releases](https://github.com/k3d-io/k3d/releases), then `install -m 755 k3d-linux-amd64 ~/.local/bin/k3d`.
 2. The images are private: create a GitHub token (Settings → Developer settings → Personal access tokens → Tokens
    (classic)) with **only** the `read:packages` scope, and save it to `deploy/k8s/overlays/local/secrets/ghcr_token`
    (gitignored).
-3. Start everything (creates the cluster, the secrets, applies the manifests, waits; a few minutes the first time):
+3. Argo CD reads the private repo with an SSH deploy key. The first `up.sh` run creates it in the same folder and stops;
+   add its public half to GitHub as a **read-only** deploy key (`gh repo deploy-key add
+   deploy/k8s/overlays/local/secrets/argocd_deploy_key.pub --title shopscale-argocd`), then run `up.sh` again.
+4. Start everything (creates the cluster and the secrets, installs Argo CD, which then deploys everything; waits; a
+   few minutes the first time):
 
 ```bash
 deploy/k8s/overlays/local/up.sh
@@ -225,7 +235,10 @@ deploy/k8s/overlays/local/up.sh
   the gateway, so card payments complete in the cluster too (D73).
 - Look around: `kubectl -n shopscale get pods`, `kubectl -n shopscale logs deploy/order`,
   `kubectl -n shopscale describe pod <name>`
-- New CI build of `main`: `kubectl -n shopscale rollout restart deployment` (pods pull `latest` again)
+- Argo CD: http://argocd.localhost:8088 (user `admin`, password:
+  `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`): what's
+  deployed, at which commit, and each sync
+- New CI build of `main`: nothing to do, Argo CD deploys it. To trigger a check now: the app's "Refresh" button
 - Stop and delete everything, data included: `k3d cluster delete shopscale`
 
 ### Autoscaling demo
@@ -377,6 +390,7 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 `main`. It works out which services changed (a change to `src/Contracts`, `src/ServiceDefaults` or the test helpers
 counts for all of them) and, for each one, runs its test project and builds its Docker image. A change under `web/`
 runs the storefront's unit tests and builds its nginx image (`shopscale-web`). On `main` the images
-are pushed to GitHub's registry as `ghcr.io/bennyberg/shopscale-<service>`, tagged with the commit SHA and `latest`.
-"Run workflow" on the Actions tab builds every service.
+are pushed to GitHub's registry as `ghcr.io/bennyberg/shopscale-<service>`, tagged with the commit SHA and `latest`,
+and a last job ("Update image tags") commits the new SHAs to `deploy/k8s/overlays/local/kustomization.yaml`, which
+Argo CD deploys to the local cluster (D77). "Run workflow" on the Actions tab builds and deploys every service.
 
