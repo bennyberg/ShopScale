@@ -1,0 +1,102 @@
+h1 {
+  font: var(--mat-sys-headline-medium);
+  margin-bottom: 0;
+}
+
+h2 {
+  font: var(--mat-sys-title-large);
+}
+
+.placed {
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.steps {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 24px 0;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--mat-sys-on-surface-variant);
+
+    &.done {
+      color: var(--mat-sys-primary);
+    }
+
+    &.current {
+      color: var(--mat-sys-on-surface);
+      font-weight: 500;
+    }
+  }
+}
+
+.cancelled {
+  display: flex;
+  gap: 12px;
+  margin: 24px 0;
+  color: var(--mat-sys-error);
+
+  p {
+    color: var(--mat-sys-on-surface);
+    margin: 4px 0 0;
+  }
+}
+
+.confirmed {
+  font: var(--mat-sys-title-medium);
+  color: var(--mat-sys-primary);
+}
+
+.payment {
+  max-width: 520px;
+  padding: 16px;
+  margin: 16px 0;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 12px;
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hint {
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.lines {
+  width: 100%;
+  max-width: 720px;
+  border-collapse: collapse;
+  margin: 24px 0;
+
+  td {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
+  }
+
+  tfoot td {
+    font-weight: 500;
+    border-bottom: none;
+  }
+
+  .num {
+    text-align: right;
+  }
+}
+
+.error {
+  color: var(--mat-sys-error);
+}
+
+.message {
+  margin: 32px 0;
+  text-align: center;
+}

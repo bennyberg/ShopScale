@@ -59,7 +59,15 @@
     @for (t of totals(); track t.currency) {
       <p class="sum">Total: {{ t.cents | money: t.currency }}</p>
     }
-    <!-- Checkout and payment come in the storefront's next step. -->
-    <button mat-flat-button disabled>Checkout (coming soon)</button>
+    <button
+      mat-flat-button
+      [disabled]="checkingOut() || totals().length !== 1"
+      (click)="checkout()"
+    >
+      Checkout
+    </button>
+    @if (totals().length > 1) {
+      <p class="hint">One order can only hold products in one currency.</p>
+    }
   </div>
 }

@@ -1,9 +1,10 @@
-import { httpResource } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, httpResource } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { Paged, Product } from '../core/models';
 import { MoneyPipe } from '../core/money.pipe';
 import { problemMessage } from '../core/problem';
@@ -27,10 +28,20 @@ export interface CartLine {
   styleUrl: './cart-page.scss',
 })
 export class CartPage {
+  private readonly http = inject(HttpClient);
+  private readonly router = inject(Router);
   readonly cart = inject(CartService);
 
   readonly maxPerLine = 99; // the Cart service's limit (D31)
   readonly error = signal<string | null>(null);
+  readonly checkingOut = signal(false);
+
+  /**
+   * One Idempotency-Key per checkout attempt (D34). Kept when the answer never arrived or was a
+   * server error, so pressing the button again can't create a second order; dropped once the
+   * server answered for sure.
+   */
+  private checkoutKey: string | null = null;
 
   /** The ids as one string: the lookup below runs again only when the set of products changes, not the quantities. */
   private readonly ids = computed(() =>
@@ -64,6 +75,29 @@ export class CartPage {
     }
     return [...sums].map(([currency, cents]) => ({ currency, cents }));
   });
+
+  /** Order makes the order from the server-side cart; the checkout saga does the rest (§7). */
+  async checkout(): Promise<void> {
+    this.checkoutKey ??= crypto.randomUUID();
+    this.checkingOut.set(true);
+    this.error.set(null);
+    try {
+      const { orderId } = await firstValueFrom(
+        this.http.post<{ orderId: string }>('/api/orders/checkout', null, {
+          headers: { 'Idempotency-Key': this.checkoutKey },
+        }),
+      );
+      this.checkoutKey = null;
+      await this.router.navigate(['/orders', orderId]);
+    } catch (e) {
+      if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500) {
+        this.checkoutKey = null; // a definite "no" (e.g. 422 unavailable products): next try is new
+      }
+      this.error.set(problemMessage(e, "Couldn't place the order."));
+    } finally {
+      this.checkingOut.set(false);
+    }
+  }
 
   setQuantity(line: CartLine, qty: number): Promise<void> {
     return this.run(() => this.cart.setQuantity(line.productId, qty));

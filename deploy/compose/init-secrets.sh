@@ -52,6 +52,9 @@ write rabbitmq_connection "amqp://shopscale:${rabbit_pw}@rabbitmq:5672"
 # secrets/stripe_webhook_secret (README: "Real Stripe payments").
 write stripe_secret_key ""
 write stripe_webhook_secret ""
+# The storefront's card form needs the publishable key (pk_test_...) of the same Stripe account (D71).
+# Not really secret, but kept next to the other Stripe keys.
+write stripe_publishable_key ""
 
 write jwt_private_key "$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
 write admin_password "Adm-$(openssl rand -hex 12)-9x"

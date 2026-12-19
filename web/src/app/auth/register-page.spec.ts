@@ -53,19 +53,17 @@ describe('RegisterPage', () => {
 
   it('shows the password rules the server reports', async () => {
     const done = fixture.componentInstance.submit();
-    http
-      .expectOne('/api/auth/register')
-      .flush(
-        {
-          title: 'One or more validation errors occurred.',
-          errors: {
-            PasswordRequiresNonAlphanumeric: [
-              'Passwords must have at least one non alphanumeric character.',
-            ],
-          },
+    http.expectOne('/api/auth/register').flush(
+      {
+        title: 'One or more validation errors occurred.',
+        errors: {
+          PasswordRequiresNonAlphanumeric: [
+            'Passwords must have at least one non alphanumeric character.',
+          ],
         },
-        { status: 400, statusText: 'Bad Request' },
-      );
+      },
+      { status: 400, statusText: 'Bad Request' },
+    );
     await done;
     await fixture.whenStable();
 

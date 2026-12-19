@@ -59,6 +59,7 @@ secret payment-secrets ConnectionStrings__PaymentDb=payment_db_connection Connec
   Stripe__SecretKey=stripe_secret_key Stripe__WebhookSecret=stripe_webhook_secret
 
 secret grafana-secrets grafana_admin_password=grafana_admin_password
+secret web-secrets stripe_publishable_key=stripe_publishable_key
 
 # Lets the cluster pull the private images from GHCR.
 kubectl -n "$ns" create secret docker-registry ghcr-pull --docker-server=ghcr.io \
@@ -69,6 +70,15 @@ echo "secrets created"
 
 # 3. Everything else, then wait. First start pulls the images, so it can take a few minutes.
 kubectl apply -k "$here"
+
+# With a Stripe key: forward Stripe's webhooks to the gateway, like Compose's stripe profile (D54).
+# Not part of the kustomization, because it exists only when the key does.
+if [ -s "$compose_secrets/stripe_secret_key" ]; then
+  secret stripe-cli-secrets api-key=stripe_secret_key
+  kubectl apply -f "$here/stripe-cli.yaml"
+else
+  kubectl -n "$ns" delete deployment/stripe-cli secret/stripe-cli-secrets --ignore-not-found
+fi
 for workload in $(kubectl -n "$ns" get statefulset,deployment -o name); do
   kubectl -n "$ns" rollout status "$workload" --timeout=10m
 done

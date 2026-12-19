@@ -58,6 +58,12 @@ spec:
           volumeMounts:
             - { name: nginx-conf, mountPath: /etc/nginx/conf.d }
             - { name: tmp, mountPath: /tmp }
+            # stripe_publishable_key, read into /config.json at startup (D69, D71).
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
       volumes:
         - { name: nginx-conf, emptyDir: {} }
         - { name: tmp, emptyDir: {} }
+        - name: secrets
+          secret:
+            secretName: web-secrets
+            optional: true # without it the storefront uses the fake gateway's buttons

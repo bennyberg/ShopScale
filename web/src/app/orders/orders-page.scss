@@ -1,0 +1,47 @@
+h1 {
+  font: var(--mat-sys-headline-medium);
+}
+
+table {
+  width: 100%;
+  max-width: 900px;
+  border-collapse: collapse;
+
+  th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--mat-sys-on-surface-variant);
+  }
+
+  th,
+  td {
+    padding: 10px 8px 10px 0;
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
+  }
+
+  .num {
+    text-align: right;
+  }
+}
+
+.status {
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--mat-sys-surface-container-high);
+
+  &[data-status='Confirmed'],
+  &[data-status='Shipped'],
+  &[data-status='Delivered'] {
+    background: var(--mat-sys-primary-container);
+    color: var(--mat-sys-on-primary-container);
+  }
+
+  &[data-status='Cancelled'] {
+    background: var(--mat-sys-error-container);
+    color: var(--mat-sys-on-error-container);
+  }
+}
+
+.message {
+  margin: 32px 0;
+}

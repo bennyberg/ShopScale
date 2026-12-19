@@ -5,7 +5,7 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 [![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
 
-**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests, observability in the cluster and autoscaling done; the Angular storefront has its catalog, login and cart so far). Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests, observability in the cluster and autoscaling done; the Angular storefront is done). Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -114,7 +114,8 @@ deploy/k8s/overlays/local/up.sh
 - Grafana: http://grafana.localhost:8088 (user `admin`, password: `cat deploy/compose/secrets/grafana_admin_password`),
   with the same data sources, dashboards and queries as in Compose (see "Observability" below)
 - Secrets come from `deploy/compose/secrets` (created if missing), so the admin password and Stripe keys are the
-  same as in Compose. With Stripe keys set there is no webhook forwarder in the cluster yet, so payments stay pending.
+  same as in Compose. With a Stripe key set, up.sh also starts a `stripe-cli` pod that forwards Stripe's webhooks to
+  the gateway, so card payments complete in the cluster too (D73).
 - Look around: `kubectl -n shopscale get pods`, `kubectl -n shopscale logs deploy/order`,
   `kubectl -n shopscale describe pod <name>`
 - New CI build of `main`: `kubectl -n shopscale rollout restart deployment` (pods pull `latest` again)
@@ -139,6 +140,13 @@ latency percentiles and error rate (the run fails above 1% errors or a p95 of 1 
 visitors, `HOLD` (e.g. `HOLD=5m`) the length of the peak.
 
 ## Payments
+
+**In the storefront** checkout and payment happen on the order page: with the fake gateway it shows "Simulate
+successful payment" and "Simulate declined card" buttons; with Stripe it shows Stripe's card form (test card
+`4242 4242 4242 4242`, any future date, any CVC). For the card form, put the publishable key of the same Stripe
+account (`pk_test_...`) into `deploy/compose/secrets/stripe_publishable_key` (created empty by `init-secrets.sh`),
+then restart the storefront (`docker compose ... up -d web`, or `deploy/k8s/overlays/local/up.sh` and
+`kubectl -n shopscale rollout restart deployment web`). The steps below do the same through the API.
 
 **Without Stripe keys (default)** Payment uses a fake gateway (D53). After checkout, poll
 `GET /api/payments/order/{orderId}` until it answers, then decide the card's fate yourself:
@@ -171,8 +179,8 @@ signature with the CLI's webhook secret (`whsec_...`). Never paste the keys into
   docker compose -f deploy/compose/docker-compose.yml --profile stripe up -d
   ```
 
-To pay, confirm the PaymentIntent with a [Stripe test card](https://docs.stripe.com/testing). In a real shop, Stripe's
-payment form in the browser would do this. ShopScale has no frontend yet, so you confirm it with the Stripe CLI:
+To pay without the storefront, confirm the PaymentIntent with a [Stripe test card](https://docs.stripe.com/testing)
+through the Stripe CLI:
 
 1. Find the PaymentIntent id. `GET /api/payments/order/{orderId}` returns a `clientSecret` such as
    `pi_3Qabc_secret_xyz`. The id is the part before `_secret_`: `pi_3Qabc`.
@@ -231,7 +239,9 @@ restart Grafana (Compose) or run `up.sh` again (Kubernetes uses the same files).
 ## Storefront (Angular)
 
 A minimal shop in [web/](web/), written in Angular with Angular Material (DESIGN.md D14, D67–D71). So far: the
-catalog (category filter, search, paging) and product pages, registering and logging in, and the cart; checkout comes next.
+catalog (category filter, search, paging) and product pages, registering and logging in, the cart, checkout with
+payment (Stripe's card form, or the fake gateway's buttons; see "Payments" below), and "My orders" with each order's
+progress shown live as the checkout saga runs.
 The login stays across reloads: the refresh token is an HttpOnly cookie the page's JavaScript can't read (D70).
 
 - In Compose and Kubernetes it runs as the `web` container: nginx serves the built app on the same address as the

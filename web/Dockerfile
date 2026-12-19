@@ -22,5 +22,7 @@ ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     API_UPSTREAM=http://gateway:8080 \
     STRIPE_PUBLISHABLE_KEY=""
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+# Runs at startup, before the template is filled in: reads the Stripe publishable key (D71).
+COPY --chmod=755 nginx/05-secrets-to-env.envsh /docker-entrypoint.d/
 COPY --from=build /app/dist/web/browser /usr/share/nginx/html
 EXPOSE 8080
