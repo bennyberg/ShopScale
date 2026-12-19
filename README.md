@@ -20,6 +20,113 @@ Phase 3: logs, traces and metrics from every service flow into Grafana (Compose)
 be found by its OrderId, and dashboards show the services, the message queues and the checkouts (see "Observability"
 below).
 
+## Architecture
+
+Six services, each owning its own data, behind one gateway. Requests the user waits for are HTTP (solid
+arrows); everything else travels as messages through RabbitMQ (dashed arrows), so a slow or stopped service
+doesn't block the others. Details and the reasons behind each choice: [DESIGN.md](DESIGN.md).
+
+```mermaid
+flowchart LR
+    browser(["Browser"])
+
+    subgraph entry ["Entry: ingress (Kubernetes) or nginx (Compose)"]
+        web["Storefront<br/>Angular, served by nginx"]
+        gateway["Gateway (YARP)<br/>checks JWTs, rate limits"]
+    end
+
+    subgraph services ["Services (.NET 10), each with its own database"]
+        user["<b>User</b><br/>accounts, login, signs JWTs<br/><i>Postgres</i>"]
+        product["<b>Product</b><br/>catalog, stock<br/><i>Postgres</i>"]
+        cart["<b>Cart</b><br/><i>Redis</i>"]
+        order["<b>Order</b><br/>orders, checkout saga<br/><i>Postgres</i>"]
+        payment["<b>Payment</b><br/><i>Postgres</i>"]
+        notification["<b>Notification</b><br/>emails, SMS<br/><i>Postgres</i>"]
+    end
+
+    rabbit{{"RabbitMQ<br/>MassTransit, outbox"}}
+    stripe(["Stripe"])
+    mail(["SMTP<br/>Mailpit locally"])
+
+    browser -- "pages" --> web
+    browser -- "/api/..." --> gateway
+    browser -- "card details (Stripe.js)" --> stripe
+    gateway --> user & product & cart & order & payment
+    order -- "cart at checkout" --> cart
+    payment -- "PaymentIntents" --> stripe
+    stripe -- "webhook" --> gateway
+    notification --> mail
+
+    user -.-> rabbit
+    product <-.-> rabbit
+    order <-.-> rabbit
+    payment <-.-> rabbit
+    rabbit -.-> cart
+    rabbit -.-> notification
+```
+
+What the dashed arrows carry:
+
+- **User → Notification:** `UserRegistered`, `UserContactChanged`, so Notification has its own copy of contact details.
+- **Product → Order:** `ProductCreated/Updated/Deleted`, so Order prices a checkout from its own copy of the catalog
+  and doesn't need Product to be up.
+- **Order ↔ Product, Payment, Cart:** the checkout saga's commands and replies (below).
+- **Order → Notification:** `OrderConfirmed`, `OrderCancelled`, which become emails.
+
+Not drawn: every service also sends logs, traces and metrics through an OpenTelemetry Collector to Loki, Tempo and
+Prometheus, shown in Grafana (see "Observability" below).
+
+### One checkout, step by step
+
+Checkout answers at once (202). The checkout saga in Order then drives the rest through RabbitMQ, while the
+storefront polls the order every 2 seconds and shows each step. All browser calls go through the gateway (left out
+here).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor B as Browser
+    participant O as Order (saga)
+    participant C as Cart
+    participant P as Product
+    participant Pay as Payment
+    participant S as Stripe
+    participant N as Notification
+
+    B->>O: POST /api/orders/checkout (Idempotency-Key)
+    O->>C: GET /internal/cart/{userId}
+    C-->>O: items and quantities
+    Note over O: prices each line from its catalog copy,<br/>saves the order and starts the saga<br/>(one transaction, outbox)
+    O-->>B: 202 Accepted { orderId }
+
+    O-)P: ReserveStock
+    P-)O: StockReserved
+    O-)Pay: CreatePayment
+    Pay->>S: create PaymentIntent
+    Note over O: AwaitingPayment, 15-minute timeout starts
+
+    B->>Pay: GET /api/payments/order/{orderId}
+    Pay-->>B: clientSecret
+    B->>S: confirm the card (Stripe's Payment Element)
+    S->>Pay: webhook payment_intent.succeeded (signed)
+    Pay-)O: PaymentSucceeded
+
+    O-)P: CommitStock
+    O-)C: ClearCart (the ordered items)
+    O-)N: OrderConfirmed
+    N->>N: confirmation email
+    Note over B,O: the next poll shows Confirmed
+```
+
+Solid arrows are HTTP; open arrows (`-)`) are RabbitMQ messages. When something goes wrong, the saga cancels the
+order and undoes what was done ([DESIGN.md §7](DESIGN.md#7-checkout-saga-order-service-masstransit-state-machine)):
+
+- **Out of stock** (step 6 is `StockReservationFailed` instead): cancelled, nothing to undo.
+- **Card declined**, **no payment within 15 minutes**, or **the customer cancels**: the reserved stock is released
+  and the PaymentIntent cancelled.
+- **A payment that arrives after the order was cancelled** is refunded.
+- Every message may arrive twice or late; each step ignores repeats, so the result is the same.
+
 ## Prerequisites
 
 - .NET SDK 10.0.4xx (pinned in `global.json`)
