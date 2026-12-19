@@ -13,11 +13,11 @@ resources:
 # What runs in the cluster: the commit SHA of each image's last build on main. CI updates a line
 # here after it pushes a new image, and Argo CD rolls it out (D77). Roll back = revert that commit.
 images:
-  - { name: ghcr.io/bennyberg/shopscale-user, newTag: latest }
-  - { name: ghcr.io/bennyberg/shopscale-notification, newTag: latest }
-  - { name: ghcr.io/bennyberg/shopscale-product, newTag: latest }
-  - { name: ghcr.io/bennyberg/shopscale-cart, newTag: latest }
-  - { name: ghcr.io/bennyberg/shopscale-order, newTag: latest }
-  - { name: ghcr.io/bennyberg/shopscale-payment, newTag: latest }
-  - { name: ghcr.io/bennyberg/shopscale-gateway, newTag: latest }
-  - { name: ghcr.io/bennyberg/shopscale-web, newTag: latest }
+  - { name: ghcr.io/bennyberg/shopscale-user, newTag: 949aa64cbf8bc0a794f609238b4916835e0ed7c8 }
+  - { name: ghcr.io/bennyberg/shopscale-notification, newTag: 949aa64cbf8bc0a794f609238b4916835e0ed7c8 }
+  - { name: ghcr.io/bennyberg/shopscale-product, newTag: 949aa64cbf8bc0a794f609238b4916835e0ed7c8 }
+  - { name: ghcr.io/bennyberg/shopscale-cart, newTag: 949aa64cbf8bc0a794f609238b4916835e0ed7c8 }
+  - { name: ghcr.io/bennyberg/shopscale-order, newTag: 949aa64cbf8bc0a794f609238b4916835e0ed7c8 }
+  - { name: ghcr.io/bennyberg/shopscale-payment, newTag: 949aa64cbf8bc0a794f609238b4916835e0ed7c8 }
+  - { name: ghcr.io/bennyberg/shopscale-gateway, newTag: 949aa64cbf8bc0a794f609238b4916835e0ed7c8 }
+  - { name: ghcr.io/bennyberg/shopscale-web, newTag: 949aa64cbf8bc0a794f609238b4916835e0ed7c8 }
