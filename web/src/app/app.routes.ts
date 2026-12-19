@@ -30,5 +30,17 @@ export const routes: Routes = [
     loadComponent: () => import('./cart/cart-page').then((m) => m.CartPage),
     title: 'Cart · ShopScale',
   },
+  {
+    path: 'orders',
+    canActivate: [authGuard],
+    loadComponent: () => import('./orders/orders-page').then((m) => m.OrdersPage),
+    title: 'My orders · ShopScale',
+  },
+  {
+    path: 'orders/:id',
+    canActivate: [authGuard],
+    loadComponent: () => import('./orders/order-page').then((m) => m.OrderPage),
+    title: 'Order · ShopScale',
+  },
   { path: '**', redirectTo: '' },
 ];

@@ -1,0 +1,50 @@
+<h1>My orders</h1>
+
+@if (orders.isLoading()) {
+  <mat-progress-bar mode="indeterminate" />
+}
+
+@if (orders.error()) {
+  <p class="message" role="alert">Couldn't load your orders. Is the API running?</p>
+} @else if (orders.hasValue() && items().length === 0) {
+  <p class="message">No orders yet. <a routerLink="/">Browse products</a></p>
+}
+
+@if (items().length > 0) {
+  <table>
+    <thead>
+      <tr>
+        <th>Order</th>
+        <th>Placed</th>
+        <th>Items</th>
+        <th class="num">Total</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (o of items(); track o.id) {
+        <tr>
+          <td>
+            <a [routerLink]="['/orders', o.id]">{{ o.id.slice(0, 8) }}</a>
+          </td>
+          <td>{{ o.createdAt | date: 'medium' }}</td>
+          <td>{{ o.lines.length }}</td>
+          <td class="num">{{ o.totalCents | money: o.currency }}</td>
+          <td>
+            <span class="status" [attr.data-status]="o.status">{{ o.status }}</span>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+}
+
+@if (totalCount() > pageSize) {
+  <mat-paginator
+    [length]="totalCount()"
+    [pageSize]="pageSize"
+    [pageIndex]="page() - 1"
+    [hidePageSize]="true"
+    (page)="changePage($event)"
+  />
+}

@@ -17,6 +17,7 @@
       <mat-icon>account_circle</mat-icon> {{ user.email }}
     </button>
     <mat-menu #account="matMenu">
+      <a mat-menu-item routerLink="/orders"> <mat-icon>receipt_long</mat-icon> My orders </a>
       <button mat-menu-item (click)="logout()"><mat-icon>logout</mat-icon> Log out</button>
     </mat-menu>
   } @else {

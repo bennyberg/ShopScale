@@ -1,0 +1,124 @@
+<a mat-button routerLink="/orders"><mat-icon>arrow_back</mat-icon> My orders</a>
+
+@if (!current() && order.isLoading()) {
+  <mat-progress-bar mode="indeterminate" />
+}
+
+@if (notFound()) {
+  <p class="message">This order doesn't exist.</p>
+} @else if (!current() && order.error()) {
+  <p class="message" role="alert">Couldn't load the order. Is the API running?</p>
+}
+
+@if (current(); as o) {
+  <h1>Order {{ o.id.slice(0, 8) }}</h1>
+  <p class="placed">Placed {{ o.createdAt | date: 'medium' }}</p>
+
+  @if (o.status === 'Cancelled') {
+    <section class="cancelled" role="status">
+      <mat-icon>cancel</mat-icon>
+      <div>
+        <strong>Cancelled</strong>
+        @if (o.cancelReason) {
+          <span>: {{ o.cancelReason }}</span>
+        }
+        <p>Nothing was charged. Your items are still in your <a routerLink="/cart">cart</a>.</p>
+      </div>
+    </section>
+  } @else {
+    <ol class="steps" aria-label="Order progress">
+      @for (step of steps(); track step.status) {
+        <li [class]="step.state">
+          <mat-icon>{{
+            step.state === 'done'
+              ? 'check_circle'
+              : step.state === 'current'
+                ? 'pending'
+                : 'radio_button_unchecked'
+          }}</mat-icon>
+          {{ step.label }}
+        </li>
+      }
+      @if (o.status === 'Shipped' || o.status === 'Delivered') {
+        <li class="done"><mat-icon>local_shipping</mat-icon> {{ o.status }}</li>
+      }
+    </ol>
+  }
+
+  @if (o.status === 'Confirmed') {
+    <p class="confirmed" role="status">
+      Thank you! Your payment was received and a confirmation email is on its way.
+    </p>
+  }
+
+  @if (o.status === 'AwaitingPayment') {
+    <section class="payment">
+      <h2>Payment</h2>
+      @if (paymentSent()) {
+        <p role="status">Payment sent. Waiting for confirmation…</p>
+        <mat-progress-bar mode="indeterminate" />
+      } @else if (paymentInfo(); as p) {
+        @if (p.provider === 'fake') {
+          <p>
+            This shop runs without Stripe keys, so a fake payment gateway decides the outcome (D53):
+          </p>
+          <div class="actions">
+            <button mat-flat-button [disabled]="busy()" (click)="simulate('succeeded')">
+              Simulate successful payment
+            </button>
+            <button mat-stroked-button [disabled]="busy()" (click)="simulate('failed')">
+              Simulate declined card
+            </button>
+          </div>
+        } @else if (!publishableKey) {
+          <p class="error" role="alert">
+            Payments use Stripe, but the shop has no Stripe publishable key. Add it to
+            deploy/compose/secrets/stripe_publishable_key and restart the storefront.
+          </p>
+        } @else if (p.clientSecret) {
+          <p class="hint">
+            Test mode: pay with card 4242 4242 4242 4242, any future date and any CVC.
+          </p>
+          <app-stripe-payment
+            [publishableKey]="publishableKey"
+            [clientSecret]="p.clientSecret"
+            [label]="'Pay ' + (o.totalCents | money: o.currency)"
+            (paid)="onPaid()"
+          />
+        }
+      } @else {
+        <p>Preparing the payment…</p>
+        <mat-progress-bar mode="indeterminate" />
+      }
+    </section>
+  }
+
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+
+  <table class="lines">
+    <tbody>
+      @for (line of o.lines; track line.productId) {
+        <tr>
+          <td>
+            <a [routerLink]="['/products', line.productId]">{{ line.name }}</a>
+          </td>
+          <td class="num">{{ line.qty }} × {{ line.unitPriceCents | money: o.currency }}</td>
+          <td class="num">{{ line.lineTotalCents | money: o.currency }}</td>
+        </tr>
+      }
+    </tbody>
+    <tfoot>
+      <tr>
+        <td>Total</td>
+        <td></td>
+        <td class="num">{{ o.totalCents | money: o.currency }}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  @if (canCancel() && !paymentSent()) {
+    <button mat-stroked-button [disabled]="busy()" (click)="cancel()">Cancel order</button>
+  }
+}

@@ -285,6 +285,7 @@ services:
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-8081}:8080"
+    secrets: [stripe_publishable_key] # read into /config.json at startup (D69, D71); empty = fake gateway
     depends_on:
       gateway: { condition: service_started }
 
@@ -304,6 +305,7 @@ services:
 # that list it; the "target" file name becomes a configuration key (D41).
 secrets:
   postgres_password: { file: ./secrets/postgres_password }
+  stripe_publishable_key: { file: ./secrets/stripe_publishable_key }
   user_db_password: { file: ./secrets/user_db_password }
   product_db_password: { file: ./secrets/product_db_password }
   order_db_password: { file: ./secrets/order_db_password }

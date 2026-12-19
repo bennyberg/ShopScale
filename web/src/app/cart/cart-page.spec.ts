@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { logIn } from '../../testing/log-in';
 import { Product } from '../core/models';
 import { CartPage } from './cart-page';
@@ -105,17 +105,84 @@ describe('CartPage', () => {
     await open([{ productId: 'p1', qty: 1 }], [product('p1', 'Teapot', 1250)]);
 
     (el.querySelector('button[aria-label="One more"]') as HTMLButtonElement).click();
-    http
-      .expectOne('/api/cart/items/p1')
-      .flush(
-        {
-          title: 'One or more validation errors occurred.',
-          errors: { Qty: ['At most 99 units of one product.'] },
-        },
-        { status: 400, statusText: 'Bad Request' },
-      );
+    http.expectOne('/api/cart/items/p1').flush(
+      {
+        title: 'One or more validation errors occurred.',
+        errors: { Qty: ['At most 99 units of one product.'] },
+      },
+      { status: 400, statusText: 'Bad Request' },
+    );
     await fixture.whenStable();
 
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('At most 99 units');
+  });
+
+  function checkoutButton(): HTMLButtonElement {
+    return [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Checkout'))!;
+  }
+
+  it('checks out with an Idempotency-Key and opens the order', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await open([{ productId: 'p1', qty: 1 }], [product('p1', 'Teapot', 1250)]);
+
+    checkoutButton().click();
+    const request = http.expectOne('/api/orders/checkout');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
+    request.flush({ orderId: 'o1', status: 'Submitted' }, { status: 202, statusText: 'Accepted' });
+    await fixture.whenStable();
+
+    expect(navigate).toHaveBeenCalledWith(['/orders', 'o1']);
+  });
+
+  it('keeps the key after a server error, so a retry cannot create a second order', async () => {
+    await open([{ productId: 'p1', qty: 1 }], [product('p1', 'Teapot', 1250)]);
+
+    const first = fixture.componentInstance.checkout();
+    const firstRequest = http.expectOne('/api/orders/checkout');
+    firstRequest.flush(
+      { title: 'Cart service is unavailable.' },
+      { status: 503, statusText: 'Unavailable' },
+    );
+    await first;
+    await fixture.whenStable();
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain(
+      'Cart service is unavailable.',
+    );
+
+    const second = fixture.componentInstance.checkout();
+    const secondRequest = http.expectOne('/api/orders/checkout');
+    expect(secondRequest.request.headers.get('Idempotency-Key')).toBe(
+      firstRequest.request.headers.get('Idempotency-Key'),
+    );
+    secondRequest.flush(
+      { title: 'The cart is empty.' },
+      { status: 422, statusText: 'Unprocessable' },
+    );
+    await second;
+
+    // After a definite answer (422), the next attempt is a new checkout with a new key.
+    const third = fixture.componentInstance.checkout();
+    const thirdRequest = http.expectOne('/api/orders/checkout');
+    expect(thirdRequest.request.headers.get('Idempotency-Key')).not.toBe(
+      secondRequest.request.headers.get('Idempotency-Key'),
+    );
+    thirdRequest.flush(
+      { title: 'The cart is empty.' },
+      { status: 422, statusText: 'Unprocessable' },
+    );
+    await third;
+  });
+
+  it('cannot check out a cart with two currencies', async () => {
+    await open(
+      [
+        { productId: 'p1', qty: 1 },
+        { productId: 'p2', qty: 1 },
+      ],
+      [product('p1', 'Teapot', 1250), { ...product('p2', 'Mug', 500), currency: 'EUR' }],
+    );
+    expect(checkoutButton().disabled).toBe(true);
+    expect(el.textContent).toContain('one currency');
   });
 });

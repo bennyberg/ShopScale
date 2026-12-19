@@ -1,0 +1,54 @@
+# Stripe webhook forwarder for the local cluster (D54, D73). Stripe can't reach a laptop, so the
+# Stripe CLI opens a connection to Stripe and forwards the payment events to the gateway's public
+# webhook route, the path Stripe would call in production. up.sh applies this only when
+# deploy/compose/secrets/stripe_secret_key is set, and deletes it otherwise.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stripe-cli
+  namespace: shopscale
+  labels:
+    app.kubernetes.io/part-of: shopscale
+spec:
+  replicas: 1 # two would forward every event twice (Payment would ignore the copy, D54)
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stripe-cli
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stripe-cli
+        app.kubernetes.io/part-of: shopscale
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534 # nobody; the image would run as root
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: stripe-cli
+          image: stripe/stripe-cli:v1.56.4
+          args:
+            - listen
+            - --events
+            - payment_intent.succeeded,payment_intent.payment_failed
+            - --forward-to
+            - http://gateway:8080/api/payments/webhook
+          env:
+            # From the Secret, so `kubectl describe` shows only the reference, not the key.
+            - name: STRIPE_API_KEY
+              valueFrom:
+                secretKeyRef: { name: stripe-cli-secrets, key: api-key }
+            - name: HOME # the CLI writes its config under $HOME
+              value: /tmp
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
