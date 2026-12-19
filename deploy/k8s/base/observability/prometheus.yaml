@@ -52,6 +52,10 @@ spec:
               readOnly: true
             - name: data
               mountPath: /prometheus
+            # Kubernetes-only scrape jobs (kube-state-metrics, D66), loaded by scrape_config_files.
+            - name: extra
+              mountPath: /etc/prometheus-extra
+              readOnly: true
           readinessProbe:
             httpGet: { path: /-/ready, port: http }
             periodSeconds: 10
@@ -69,6 +73,9 @@ spec:
         - name: config
           configMap:
             name: prometheus-config
+        - name: extra
+          configMap:
+            name: prometheus-extra
   volumeClaimTemplates:
     - metadata:
         name: data

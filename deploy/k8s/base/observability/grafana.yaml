@@ -1,4 +1,5 @@
-# Grafana with the data sources and the three dashboards provisioned from the Compose files (D60, D62).
+# Grafana with the data sources and the three dashboards provisioned from the Compose files (D60, D62),
+# plus the Kubernetes-only Autoscaling dashboard (D66).
 # Login required, no sign-up, no anonymous access (§10). The ingress route is in the overlay.
 apiVersion: v1
 kind: Service
@@ -71,7 +72,12 @@ spec:
         - { name: secrets, secret: { secretName: grafana-secrets } }
         - { name: datasources, configMap: { name: grafana-datasources } }
         - { name: dashboard-provider, configMap: { name: grafana-dashboard-provider } }
-        - { name: dashboards, configMap: { name: grafana-dashboards } }
+        # One folder from two ConfigMaps: the dashboards shared with Compose and the Kubernetes-only one.
+        - name: dashboards
+          projected:
+            sources:
+              - configMap: { name: grafana-dashboards }
+              - configMap: { name: grafana-dashboards-kubernetes }
   volumeClaimTemplates:
     - metadata:
         name: data

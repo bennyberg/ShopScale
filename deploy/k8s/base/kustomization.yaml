@@ -33,3 +33,14 @@ resources:
   - observability/loki.yaml
   - observability/tempo.yaml
   - observability/grafana.yaml
+  # Autoscaling (D66): Product and Gateway scale on CPU; kube-state-metrics reports pods and autoscalers.
+  - observability/kube-state-metrics.yaml
+  - hpa/product.yaml
+  - hpa/gateway.yaml
+
+# Kubernetes-only observability files (D66), next to the shared ones from deploy/compose/observability.
+configMapGenerator:
+  - name: prometheus-extra
+    files: [observability/prometheus-extra/kubernetes.yml]
+  - name: grafana-dashboards-kubernetes
+    files: [observability/dashboards/autoscaling.json]

@@ -1,0 +1,7 @@
+# Extra Prometheus scrape jobs for Kubernetes only (D66), loaded through scrape_config_files in the
+# shared prometheus.yml.
+scrape_configs:
+  # Pod counts, autoscaler state and CPU requests in the shopscale namespace.
+  - job_name: kube-state-metrics
+    static_configs:
+      - targets: ["kube-state-metrics:8080"]
