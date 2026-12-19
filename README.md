@@ -5,7 +5,8 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 [![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
 
-**Status:** Phases 1–4 complete; only the demo video is still to be recorded (script: [docs/demo.md](docs/demo.md)).
+**Status:** complete for now. All four phases planned in [DESIGN.md](DESIGN.md) are done; ideas for later are
+under "Open Questions" (§14) there, and a script for a demo video is in [docs/demo.md](docs/demo.md).
 
 - **Phase 1, core services:** User (register, login, RS256 JWT + JWKS, refresh tokens), Product (catalog,
   categories, stock, admin endpoints), Cart (Redis), Order (checkout, order history, cancel, admin status), the YARP
