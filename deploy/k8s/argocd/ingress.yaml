@@ -1,0 +1,15 @@
+# The Argo CD UI at http://argocd.localhost:8088 (user admin; up.sh prints how to read the password).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: argocd.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: argocd-server, port: { name: http } }

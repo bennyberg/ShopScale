@@ -1,20 +1,32 @@
 #!/usr/bin/env bash
 # Starts ShopScale on a local k3d cluster (D64): creates the cluster if needed, creates the
-# secrets, applies the manifests and waits until every service is ready. Safe to run again.
+# secrets, installs Argo CD and points it at this overlay on main (D77), then waits until every
+# service is ready. Safe to run again.
 #
-# Needs: k3d, kubectl, Docker, and a GitHub token that can read packages (the images are private):
-# a classic token with only the read:packages scope, saved to deploy/k8s/overlays/local/secrets/ghcr_token.
+# Needs: k3d, kubectl, Docker, ssh-keygen, and in deploy/k8s/overlays/local/secrets/ (gitignored):
+# - ghcr_token: a GitHub token (classic) with only the read:packages scope (the images are private);
+# - argocd_deploy_key: an SSH key Argo CD reads the private repo with. The first run creates it
+#   and stops, so you can add the public half to GitHub as a read-only deploy key.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 compose_secrets="$here/../../../compose/secrets"
 ghcr_token="$here/secrets/ghcr_token"
 ghcr_user="${GHCR_USER:-bennyberg}"
+deploy_key="$here/secrets/argocd_deploy_key"
+repo_url=git@github.com:bennyberg/e-commerce-platform.git
 cluster=shopscale
 ns=shopscale
 
 if [[ ! -s "$ghcr_token" ]]; then
   echo "Missing $ghcr_token: create a GitHub token (classic) with only the read:packages scope and save it there." >&2
+  exit 1
+fi
+
+if [[ ! -s "$deploy_key" ]]; then
+  ssh-keygen -q -t ed25519 -N "" -C "shopscale-argocd" -f "$deploy_key"
+  echo "Created an SSH key for Argo CD. Add its public half to GitHub as a read-only deploy key, then run up.sh again:" >&2
+  echo "  gh repo deploy-key add $deploy_key.pub --title shopscale-argocd" >&2
   exit 1
 fi
 
@@ -68,8 +80,26 @@ kubectl -n "$ns" create secret docker-registry ghcr-pull --docker-server=ghcr.io
 
 echo "secrets created"
 
-# 3. Everything else, then wait. First start pulls the images, so it can take a few minutes.
-kubectl apply -k "$here"
+# 3. Argo CD (D77), which then applies this overlay from main on GitHub, not from this folder:
+# manifest changes reach the cluster once they're merged. Server-side apply: the CRDs are too big
+# for the client-side "last-applied" annotation.
+kubectl apply --server-side --force-conflicts -k "$here/../../argocd" >/dev/null
+kubectl wait --for condition=established --timeout=60s crd/applications.argoproj.io >/dev/null
+# Repository credentials: a Secret with this label is how Argo CD finds them.
+kubectl -n argocd create secret generic repo-shopscale --from-literal=type=git --from-literal=url="$repo_url" \
+  --from-file=sshPrivateKey="$deploy_key" --dry-run=client -o yaml \
+  | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml \
+  | kubectl apply --server-side --force-conflicts -f - >/dev/null
+kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=5m
+kubectl -n argocd rollout status deployment/argocd-repo-server --timeout=5m
+kubectl apply -f "$here/../../argocd/application.yaml"
+
+# Argo CD creates the workloads within a minute or so; the first start also pulls every image.
+echo "waiting for Argo CD's first sync..."
+for _ in $(seq 60); do
+  kubectl -n "$ns" get deployment/gateway >/dev/null 2>&1 && break
+  sleep 5
+done
 
 # With a Stripe key: forward Stripe's webhooks to the gateway, like Compose's stripe profile (D54).
 # Not part of the kustomization, because it exists only when the key does.
@@ -89,3 +119,4 @@ echo "API:     http://localhost:8088/api/products"
 echo "Mail:    http://mailpit.localhost:8088"
 echo "Grafana: http://grafana.localhost:8088 (user admin, password: cat deploy/compose/secrets/grafana_admin_password)"
 echo "Admin:   admin@shopscale.local, password: cat deploy/compose/secrets/admin_password"
+echo "Argo CD: http://argocd.localhost:8088 (user admin, password: kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"

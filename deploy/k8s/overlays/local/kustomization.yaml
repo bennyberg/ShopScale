@@ -10,9 +10,8 @@ resources:
   - mailpit.yaml
   - ingress.yaml
 
-# What main built last. "latest" makes Kubernetes pull on every pod start, so
-# `kubectl -n shopscale rollout restart deployment` picks up a new CI build. A server
-# overlay pins commit SHAs instead (Phase 4c).
+# What runs in the cluster: the commit SHA of each image's last build on main. CI updates a line
+# here after it pushes a new image, and Argo CD rolls it out (D77). Roll back = revert that commit.
 images:
   - { name: ghcr.io/bennyberg/shopscale-user, newTag: latest }
   - { name: ghcr.io/bennyberg/shopscale-notification, newTag: latest }

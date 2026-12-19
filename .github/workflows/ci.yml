@@ -1,6 +1,7 @@
 # CI (D63): for every service whose code changed, run its tests and build its Docker image; the same
 # for the Angular storefront in web/ (D67). Pull requests only build; a push to main also pushes the
-# images to GHCR, tagged with the commit SHA and "latest".
+# images to GHCR, tagged with the commit SHA and "latest", then records the new tags in the local
+# Kubernetes overlay, which Argo CD in the cluster deploys (D77).
 name: CI
 
 on:
@@ -207,3 +208,60 @@ jobs:
           for r in $RESULTS; do
             case "$r" in success|skipped) ;; *) exit 1 ;; esac
           done
+
+  # GitOps (D77): after a green build of main, write the new images' commit SHA into the local
+  # overlay and commit it. Argo CD in the cluster sees the commit within a minute and rolls out.
+  # A push made with the workflow's own token doesn't start another workflow run.
+  deploy:
+    name: Update image tags
+    needs: [changes, ci]
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.ci.result == 'success' &&
+      (needs.changes.outputs.services != '[]' || needs.changes.outputs.web == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the commit to main
+    concurrency:
+      group: deploy-local # one at a time, in order; never cancelled
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0 # full history, to compare commits below
+
+      - name: Set image tags
+        env:
+          SERVICES: ${{ needs.changes.outputs.services }}
+          WEB: ${{ needs.changes.outputs.web }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          file=deploy/k8s/overlays/local/kustomization.yaml
+          images=$(jq -r '.[]' <<< "$SERVICES")
+          if [ "$WEB" = true ]; then images="$images web"; fi
+          for svc in $images; do
+            name="ghcr.io/${OWNER,,}/shopscale-$svc"
+            current=$(sed -nE "s|.*name: $name, newTag: ([^ }]+).*|\1|p" "$file")
+            if [ -z "$current" ]; then echo "::error::$name is not in $file"; exit 1; fi
+            # A later commit's run may have finished first: never go back to an older image.
+            if [ "$current" != latest ] && git merge-base --is-ancestor "$GITHUB_SHA" "$current" 2>/dev/null; then
+              echo "$svc: $current is already newer, kept"
+              continue
+            fi
+            sed -i -E "s|(name: $name, newTag: )[^ }]+|\1$GITHUB_SHA|" "$file"
+            echo "$svc: $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Commit and push
+        run: |
+          if git diff --quiet; then echo "Nothing to deploy."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "Deploy ${GITHUB_SHA::7} to the local cluster [skip ci]"
+          # Someone may have merged meanwhile: rebase onto it and try again.
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            sleep $((attempt * 5))
+            git pull --rebase -q origin main
+          done
+          exit 1
