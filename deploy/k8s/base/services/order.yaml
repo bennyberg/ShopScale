@@ -1,0 +1,91 @@
+# order: Checkout, order history and the checkout saga (§6.4, §7).
+apiVersion: v1
+kind: Service
+metadata:
+  name: order
+spec:
+  selector:
+    app.kubernetes.io/name: order
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: order
+    spec:
+      # No Kubernetes API access needed. Also: its token mount (/var/run/secrets/kubernetes.io) would
+      # collide with our read-only secret volume at /run/secrets (/var/run is /run).
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-pull # private GHCR images (create-local-secrets.sh)
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      # Waits until what this service needs at startup answers, like depends_on in Compose.
+      initContainers:
+        - name: wait-for-dependencies
+          image: busybox:1.37
+          command: ["sh", "-c", "until nc -z postgres 5432 && nc -z rabbitmq 5672; do echo waiting; sleep 2; done"]
+          securityContext:
+            runAsUser: 65534 # nobody
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 8Mi }
+            limits: { memory: 32Mi }
+      containers:
+        - name: order
+          image: ghcr.io/bennyberg/shopscale-order # tag set by the overlay
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: dotnet-common
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: order
+            - name: Database__MigrateOnStartup
+              value: "true"
+          # Every key of the Secret becomes a file in /run/secrets, read as configuration (D41).
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets
+              readOnly: true
+          # Startup: up to 2 minutes for migrations. Live: restart the container if it hangs.
+          # Ready: send traffic only when the database and RabbitMQ answer.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            runAsUser: 1654 # the "app" user of the .NET chiseled images
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: order-secrets

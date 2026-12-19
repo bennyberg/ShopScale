@@ -1,0 +1,16 @@
+# Settings every .NET service shares (like x-dotnet-env in docker-compose.yml). Each Deployment
+# loads them with envFrom; service-specific settings are in its own manifest.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dotnet-common
+data:
+  ASPNETCORE_ENVIRONMENT: Production
+  Auth__Authority: http://user:8080 # where services fetch the JWT signing keys (D23)
+  # Service discovery: logical name -> Kubernetes Service. Each Service has a DNS name inside
+  # the namespace (http://cart), so the addresses are the same as in Compose.
+  services__user__http__0: http://user:8080
+  services__product__http__0: http://product:8080
+  services__cart__http__0: http://cart:8080
+  services__order__http__0: http://order:8080
+  services__payment__http__0: http://payment:8080

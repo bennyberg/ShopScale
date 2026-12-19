@@ -1,0 +1,69 @@
+# Redis for the carts (D7), password-protected, with the append-only file on a volume.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - name: redis
+      port: 6379
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis
+    spec:
+      # No Kubernetes API access needed. Also: its token mount (/var/run/secrets/kubernetes.io) would
+      # collide with our read-only secret volume at /run/secrets (/var/run is /run).
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: redis:8
+          # The password is read from the secret file inside the container, so it isn't in the pod spec.
+          command: ["sh", "-c", "exec redis-server --requirepass \"$(cat /run/secrets/redis_password)\" --appendonly yes"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: secrets
+              mountPath: /run/secrets
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -a \"$(cat /run/secrets/redis_password)\" --no-auth-warning ping | grep -q PONG"]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -a \"$(cat /run/secrets/redis_password)\" --no-auth-warning ping | grep -q PONG"]
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: redis-secrets
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 512Mi

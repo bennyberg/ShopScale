@@ -1,0 +1,68 @@
+# gateway: YARP gateway: the only service clients call (§6.7). The ingress sends traffic here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  selector:
+    app.kubernetes.io/name: gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway
+    spec:
+      # No Kubernetes API access needed. Also: its token mount (/var/run/secrets/kubernetes.io) would
+      # collide with our read-only secret volume at /run/secrets (/var/run is /run).
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-pull # private GHCR images (create-local-secrets.sh)
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: gateway
+          image: ghcr.io/bennyberg/shopscale-gateway # tag set by the overlay
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: dotnet-common
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: gateway
+          # Startup: up to 2 minutes for migrations. Live: restart the container if it hangs.
+          # Ready: send traffic only when the database and RabbitMQ answer.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            runAsUser: 1654 # the "app" user of the .NET chiseled images
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

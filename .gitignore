@@ -486,3 +486,6 @@ $RECYCLE.BIN/
 
 # Docker Compose secrets (created by deploy/compose/init-secrets.sh)
 deploy/compose/secrets/
+
+# Local Kubernetes secrets (GHCR token for deploy/k8s/overlays/local/up.sh)
+deploy/k8s/**/secrets/
