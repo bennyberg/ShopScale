@@ -66,6 +66,6 @@ public static class RateLimiting
         QueueLimit = 0, // reject at once instead of making callers wait
     };
 
-    // Behind a load balancer this is the balancer's IP until forwarded headers are configured (Phase 4).
+    // The real client IP when the request came through a trusted proxy (ForwardedClientIp, D76).
     private static string ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 }

@@ -10,6 +10,8 @@ builder.AddServiceDefaults();
 builder.AddJwtAuthentication();
 
 builder.Services.AddProblemDetails();
+builder.Services.AddForwardedClientIp(
+    builder.Configuration.GetSection("ForwardedHeaders").Get<ForwardedHeadersSettings>() ?? new ForwardedHeadersSettings());
 builder.Services.AddGatewayRateLimits(
     builder.Configuration.GetSection("RateLimits").Get<RateLimitSettings>() ?? new RateLimitSettings());
 
@@ -22,6 +24,7 @@ builder.Services.AddReverseProxy()
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();  // first, so logs and rate limits see the real client IP (D76)
 app.UseServiceDefaults();   // request logging + /health/live and /health/ready
 app.UseExceptionHandler();
 app.UseStatusCodePages();   // the gateway's own 401/404s get a ProblemDetails body
