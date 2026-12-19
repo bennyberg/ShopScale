@@ -1,0 +1,20 @@
+mat-card {
+  max-width: 420px;
+  margin: 32px auto;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 16px;
+}
+
+.error {
+  color: var(--mat-sys-error);
+  margin: 0 0 12px;
+}
+
+mat-card-footer {
+  padding: 0 16px 16px;
+}

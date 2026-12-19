@@ -13,3 +13,7 @@ main {
 mat-toolbar {
   border-bottom: 1px solid var(--mat-sys-outline-variant);
 }
+
+.spacer {
+  flex: 1;
+}

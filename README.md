@@ -5,7 +5,7 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 [![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
 
-**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests, observability in the cluster and autoscaling done; the Angular storefront has its catalog and product pages so far). Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests, observability in the cluster and autoscaling done; the Angular storefront has its catalog, login and cart so far). Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -231,7 +231,8 @@ restart Grafana (Compose) or run `up.sh` again (Kubernetes uses the same files).
 ## Storefront (Angular)
 
 A minimal shop in [web/](web/), written in Angular with Angular Material (DESIGN.md D14, D67–D71). So far: the
-catalog (category filter, search, paging) and product pages; login, the cart and checkout come next.
+catalog (category filter, search, paging) and product pages, registering and logging in, and the cart; checkout comes next.
+The login stays across reloads: the refresh token is an HttpOnly cookie the page's JavaScript can't read (D70).
 
 - In Compose and Kubernetes it runs as the `web` container: nginx serves the built app on the same address as the
   API (see the URLs above), so the browser needs no CORS.

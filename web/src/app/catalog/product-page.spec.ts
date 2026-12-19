@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
+import { logIn } from '../../testing/log-in';
 import { Product } from '../core/models';
 import { ProductPage } from './product-page';
 
@@ -11,6 +12,7 @@ describe('ProductPage', () => {
   let el: HTMLElement;
 
   beforeEach(() => {
+    localStorage.clear();
     TestBed.configureTestingModule({
       imports: [ProductPage],
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
@@ -51,5 +53,56 @@ describe('ProductPage', () => {
 
     expect(el.textContent).toContain("doesn't exist");
     expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  const teapot: Product = {
+    id: 'p1',
+    name: 'Teapot',
+    description: '',
+    priceCents: 2400,
+    currency: 'EUR',
+    categories: [],
+    available: 5,
+  };
+
+  async function showTeapot() {
+    fixture.detectChanges();
+    http.expectOne('/api/products/p1').flush(teapot);
+    await fixture.whenStable();
+  }
+
+  function addButton(): HTMLButtonElement {
+    return [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Add to cart'))!;
+  }
+
+  it('sends anonymous visitors to log in first', async () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await showTeapot();
+
+    addButton().click();
+    await fixture.whenStable();
+
+    expect(navigate).toHaveBeenCalledWith(['/login'], { queryParams: { returnUrl: '/' } });
+    http.expectNone('/api/cart/items');
+  });
+
+  it('adds the product to the cart when logged in', async () => {
+    await logIn();
+    await showTeapot();
+
+    addButton().click();
+    const add = http.expectOne('/api/cart/items');
+    expect(add.request.body).toEqual({ productId: 'p1', qty: 1 });
+    add.flush({ items: [{ productId: 'p1', qty: 1 }] });
+    await fixture.whenStable();
+
+    expect(document.body.textContent).toContain('Added to cart'); // the snack bar
+  });
+
+  it('cannot add a product that is out of stock', async () => {
+    fixture.detectChanges();
+    http.expectOne('/api/products/p1').flush({ ...teapot, available: 0 });
+    await fixture.whenStable();
+    expect(addButton().disabled).toBe(true);
   });
 });

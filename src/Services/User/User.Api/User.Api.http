@@ -41,6 +41,14 @@ Content-Type: application/json
 
 { "refreshToken": "{{refreshToken}}" }
 
+### Login in cookie mode, as the storefront does (D70): the refresh token comes back as an
+### HttpOnly cookie (see the Set-Cookie response header) and is left out of the body.
+POST {{base}}/auth/login
+Content-Type: application/json
+X-Refresh-Token-Transport: cookie
+
+{ "email": "dana@example.com", "password": "Passw0rd!" }
+
 ### [admin] Republish every user's contact details (fills Notification's contacts, D57)
 # Log in as the admin account first and use its access token here.
 POST {{base}}/users/republish

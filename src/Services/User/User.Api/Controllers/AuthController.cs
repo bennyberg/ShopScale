@@ -1,6 +1,8 @@
 using MassTransit;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.Extensions.Options;
 using ShopScale.User.Api.Auth;
 using ShopScale.User.Api.Contracts;
 using ShopScale.User.Api.Data;
@@ -16,7 +18,9 @@ public class AuthController(
     TokenService tokenService,
     RefreshTokenService refreshTokens,
     UserDbContext db,
-    IPublishEndpoint publisher) : ControllerBase
+    IPublishEndpoint publisher,
+    IOptions<JwtOptions> jwtOptions,
+    TimeProvider clock) : ControllerBase
 {
     [HttpPost("register")]
     [ProducesResponseType<UserResponse>(StatusCodes.Status201Created)]
@@ -71,32 +75,73 @@ public class AuthController(
         if (!result.Succeeded)
             return InvalidCredentials(); // same answer for wrong password and lockout: don't leak account state
 
-        return Ok(await CreateTokensAsync(user, ct));
+        return TokensResult(await CreateTokensAsync(user, ct));
     }
 
     [HttpPost("refresh")]
     [ProducesResponseType<TokenResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> Refresh(RefreshRequest request, CancellationToken ct)
+    public async Task<IActionResult> Refresh(
+        // EmptyBodyBehavior.Allow: a browser using the cookie sends no body at all.
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RefreshRequest? request,
+        CancellationToken ct)
     {
-        var result = await refreshTokens.RotateAsync(request.RefreshToken, ct);
+        var token = SentRefreshToken(request);
+        if (token is null)
+            return InvalidRefreshToken();
+
+        var result = await refreshTokens.RotateAsync(token, ct);
         if (result.Outcome != RefreshOutcome.Success)
-            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Invalid refresh token.");
+            return InvalidRefreshToken();
 
         var user = await userManager.FindByIdAsync(result.UserId.ToString());
         if (user is null)
-            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Invalid refresh token.");
+            return InvalidRefreshToken();
 
         var roles = await userManager.GetRolesAsync(user);
-        return Ok(new TokenResponse(tokenService.CreateAccessToken(user, roles), result.NewToken!));
+        return TokensResult(new TokenResponse(tokenService.CreateAccessToken(user, roles), result.NewToken!));
     }
 
     [HttpPost("logout")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public async Task<IActionResult> Logout(RefreshRequest request, CancellationToken ct)
+    public async Task<IActionResult> Logout(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RefreshRequest? request,
+        CancellationToken ct)
     {
-        await refreshTokens.RevokeAsync(request.RefreshToken, ct);
+        var token = SentRefreshToken(request);
+        if (token is not null)
+            await refreshTokens.RevokeAsync(token, ct);
+        if (RefreshCookie.IsRequested(Request))
+            RefreshCookie.Delete(Response);
         return NoContent();
+    }
+
+    /// <summary>The token from the body, else (in cookie mode only) from the cookie (D70).</summary>
+    private string? SentRefreshToken(RefreshRequest? request) =>
+        !string.IsNullOrEmpty(request?.RefreshToken) ? request.RefreshToken
+        : RefreshCookie.IsRequested(Request) ? RefreshCookie.Read(Request)
+        : null;
+
+    /// <summary>
+    /// 200 with the tokens. In cookie mode the refresh token goes into the HttpOnly cookie and is
+    /// left out of the body, so page scripts never see it.
+    /// </summary>
+    private OkObjectResult TokensResult(TokenResponse tokens)
+    {
+        if (!RefreshCookie.IsRequested(Request))
+            return Ok(tokens);
+
+        var expires = clock.GetUtcNow().AddDays(jwtOptions.Value.RefreshTokenDays);
+        RefreshCookie.Write(Response, tokens.RefreshToken!, expires);
+        return Ok(tokens with { RefreshToken = null });
+    }
+
+    /// <summary>401; in cookie mode also deletes the cookie, which no longer works.</summary>
+    private ObjectResult InvalidRefreshToken()
+    {
+        if (RefreshCookie.IsRequested(Request))
+            RefreshCookie.Delete(Response);
+        return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Invalid refresh token.");
     }
 
     private async Task<TokenResponse> CreateTokensAsync(AppUser user, CancellationToken ct)

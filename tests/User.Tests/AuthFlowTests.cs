@@ -97,6 +97,7 @@ public class AuthFlowTests(UserApiFactory factory) : IClassFixture<UserApiFactor
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         var rotated = await second.Content.ReadFromJsonAsync<TokenResponse>();
         Assert.NotEqual(first.RefreshToken, rotated!.RefreshToken);
+        Assert.NotNull(rotated.RefreshToken);
 
         // The new access token works.
         Assert.Equal(HttpStatusCode.OK, (await GetMeAsync(rotated.AccessToken)).StatusCode);
@@ -177,7 +178,7 @@ public class AuthFlowTests(UserApiFactory factory) : IClassFixture<UserApiFactor
         return (await response.Content.ReadFromJsonAsync<TokenResponse>())!;
     }
 
-    private Task<HttpResponseMessage> RefreshAsync(string refreshToken) =>
+    private Task<HttpResponseMessage> RefreshAsync(string? refreshToken) =>
         _client.PostAsJsonAsync("/auth/refresh", new RefreshRequest(refreshToken));
 
     private Task<HttpResponseMessage> GetMeAsync(string accessToken)
