@@ -12,6 +12,11 @@ storage:
     # OTLP pushes can arrive slightly out of order (batching); accept them.
     out_of_order_time_window: 30m
 
+# Extra scrape jobs that exist only in some environments. Kubernetes mounts one here for
+# kube-state-metrics (D66); in Compose the folder is empty, so nothing is added.
+scrape_config_files:
+  - /etc/prometheus-extra/*.yml
+
 scrape_configs:
   # RabbitMQ's built-in Prometheus endpoint (plugin enabled in the image): messages per queue
   # (queue depth, _error queues) and consumers per queue. "detailed" + these families = per-queue

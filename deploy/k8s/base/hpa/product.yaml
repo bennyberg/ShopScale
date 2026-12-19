@@ -1,0 +1,25 @@
+# Scales product between 1 and 4 pods to keep its CPU near 70% of its request. Catalog reads are the heaviest unthrottled traffic (D66).
+# Kubernetes reads pod CPU from metrics-server (built into k3s) every 15 s or so.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: product
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: product
+  minReplicas: 1
+  maxReplicas: 4 # one small node: more pods would only compete for the same CPUs
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70 # % of the pod's CPU request, averaged over its pods
+  behavior:
+    # Scale up at once; scale down only after 2 minutes of lower load (the default is 5), so a
+    # short dip doesn't remove pods that are needed again a moment later.
+    scaleDown:
+      stabilizationWindowSeconds: 120

@@ -5,7 +5,7 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 [![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
 
-**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests and observability in the cluster done). Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests, observability in the cluster and autoscaling done). Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -117,6 +117,24 @@ deploy/k8s/overlays/local/up.sh
   `kubectl -n shopscale describe pod <name>`
 - New CI build of `main`: `kubectl -n shopscale rollout restart deployment` (pods pull `latest` again)
 - Stop and delete everything, data included: `k3d cluster delete shopscale`
+
+### Autoscaling demo
+
+Product and the gateway each have a HorizontalPodAutoscaler: 1 to 4 pods, adding pods when their CPU goes above
+70% of what they request, removing them 2 minutes after the load drops. To watch it:
+
+1. Open Grafana → Dashboards → ShopScale → **Autoscaling** (http://grafana.localhost:8088), or run
+   `kubectl -n shopscale get hpa --watch` in a second terminal.
+2. Start the load test: 60 simulated visitors browsing the catalog for about 4 minutes, with [k6](https://k6.io)
+   in Docker:
+
+```bash
+docker run --rm -i --network host -e VUS=60 grafana/k6:2.4.0 run - < tests/load/browse.js
+```
+
+Within a minute Product goes to 4 pods and the gateway to 2–3; when the test ends, k6 prints the request rate,
+latency percentiles and error rate (the run fails above 1% errors or a p95 of 1 s). `VUS` changes the number of
+visitors, `HOLD` (e.g. `HOLD=5m`) the length of the peak.
 
 ## Payments
 

@@ -16,7 +16,8 @@ kind: Deployment
 metadata:
   name: product
 spec:
-  replicas: 1
+  # No replicas field: the HorizontalPodAutoscaler owns the pod count (hpa/product.yaml); a fixed
+  # number here would reset it on every kubectl apply.
   selector:
     matchLabels:
       app.kubernetes.io/name: product
@@ -89,8 +90,10 @@ spec:
             httpGet: { path: /health/ready, port: http }
             periodSeconds: 5
             failureThreshold: 3
+          # The autoscaler measures CPU as a share of this request: 70% of 100m = 0.07 cores per pod.
+          # No CPU limit: a limit would throttle the pod instead of letting the HPA add pods.
           resources:
-            requests: { cpu: 50m, memory: 128Mi }
+            requests: { cpu: 100m, memory: 128Mi }
             limits: { memory: 384Mi }
           securityContext:
             runAsUser: 1654 # the "app" user of the .NET chiseled images
