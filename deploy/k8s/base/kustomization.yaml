@@ -1,7 +1,8 @@
 # The whole ShopScale system for Kubernetes, without anything environment-specific (D64).
 # Environments live in ../overlays: they add the ingress, dev-only pieces and image tags.
-# Secrets and the Postgres init script are not in here: create-local-secrets.sh (or, on a
-# server, your own process) creates them in the cluster, so nothing secret is committed.
+# Secrets are not in here: overlays/local/up.sh (or, on a server, your own process) creates them in
+# the cluster, so nothing secret is committed. Config files shared with Compose come from
+# kustomizations next to them in deploy/compose (D65).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -14,6 +15,7 @@ labels:
 resources:
   - namespace.yaml
   - common-config.yaml
+  - ../../compose/postgres # ConfigMap postgres-init: the same init script as Compose
   - infra/postgres.yaml
   - infra/redis.yaml
   - infra/rabbitmq.yaml
@@ -24,3 +26,10 @@ resources:
   - services/order.yaml
   - services/payment.yaml
   - services/gateway.yaml
+  # Observability (D60, D65): the same config files and dashboards as Compose.
+  - ../../compose/observability
+  - observability/otel-collector.yaml
+  - observability/prometheus.yaml
+  - observability/loki.yaml
+  - observability/tempo.yaml
+  - observability/grafana.yaml

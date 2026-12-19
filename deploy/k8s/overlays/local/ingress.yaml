@@ -1,6 +1,6 @@
 # Ingress = the cluster's front door. k3s ships Traefik as its ingress controller; k3d maps
 # localhost:8088 to it (k3d-cluster.yaml). Everything goes to the gateway, as in Compose, except
-# the Mailpit inbox, which has its own host name (*.localhost always means this machine).
+# the Mailpit inbox and Grafana, which have their own host names (*.localhost always means this machine).
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -15,6 +15,13 @@ spec:
             pathType: Prefix
             backend:
               service: { name: mailpit, port: { name: http } }
+    - host: grafana.localhost # login required: user admin, password in deploy/compose/secrets/grafana_admin_password
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: grafana, port: { name: http } }
     - http: # any other host name: http://localhost:8088/api/...
         paths:
           - path: /

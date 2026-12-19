@@ -58,16 +58,14 @@ secret order-secrets ConnectionStrings__OrderDb=order_db_connection ConnectionSt
 secret payment-secrets ConnectionStrings__PaymentDb=payment_db_connection ConnectionStrings__RabbitMq=rabbitmq_connection \
   Stripe__SecretKey=stripe_secret_key Stripe__WebhookSecret=stripe_webhook_secret
 
+secret grafana-secrets grafana_admin_password=grafana_admin_password
+
 # Lets the cluster pull the private images from GHCR.
 kubectl -n "$ns" create secret docker-registry ghcr-pull --docker-server=ghcr.io \
   --docker-username="$ghcr_user" --docker-password="$(cat "$ghcr_token")" --dry-run=client -o yaml \
   | kubectl apply --server-side --force-conflicts -f - >/dev/null
 
-# The Postgres init script, shared with Compose (Kustomize can't read files outside its folder).
-kubectl -n "$ns" create configmap postgres-init \
-  --from-file=init-databases.sh="$here/../../../compose/postgres/init-databases.sh" --dry-run=client -o yaml \
-  | kubectl apply --server-side --force-conflicts -f - >/dev/null
-echo "secrets and config created"
+echo "secrets created"
 
 # 3. Everything else, then wait. First start pulls the images, so it can take a few minutes.
 kubectl apply -k "$here"
@@ -76,6 +74,7 @@ for workload in $(kubectl -n "$ns" get statefulset,deployment -o name); do
 done
 
 echo
-echo "API:   http://localhost:8088/api/products"
-echo "Mail:  http://mailpit.localhost:8088"
-echo "Admin: admin@shopscale.local, password: cat deploy/compose/secrets/admin_password"
+echo "API:     http://localhost:8088/api/products"
+echo "Mail:    http://mailpit.localhost:8088"
+echo "Grafana: http://grafana.localhost:8088 (user admin, password: cat deploy/compose/secrets/grafana_admin_password)"
+echo "Admin:   admin@shopscale.local, password: cat deploy/compose/secrets/admin_password"

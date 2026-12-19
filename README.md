@@ -5,7 +5,7 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 [![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
 
-**Status:** Phases 1–3 complete; Phase 4 in progress (CI and Kubernetes manifests done). Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests and observability in the cluster done). Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -109,6 +109,8 @@ deploy/k8s/overlays/local/up.sh
 
 - API: http://localhost:8088/api/products (`deploy/compose/smoke-test.sh http://localhost:8088` runs the smoke test)
 - Emails: http://mailpit.localhost:8088
+- Grafana: http://grafana.localhost:8088 (user `admin`, password: `cat deploy/compose/secrets/grafana_admin_password`),
+  with the same data sources, dashboards and queries as in Compose (see "Observability" below)
 - Secrets come from `deploy/compose/secrets` (created if missing), so the admin password and Stripe keys are the
   same as in Compose. With Stripe keys set there is no webhook forwarder in the cluster yet, so payments stay pending.
 - Look around: `kubectl -n shopscale get pods`, `kubectl -n shopscale logs deploy/order`,
@@ -204,7 +206,7 @@ Dashboards (Grafana → Dashboards → folder **ShopScale**):
   minute, cancellations by reason, refunds.
 
 They are files in `deploy/compose/observability/grafana/dashboards/` and read-only in Grafana: change the JSON and
-restart Grafana. Metrics arrive every 15 s, so a new checkout shows up after up to half a minute.
+restart Grafana (Compose) or run `up.sh` again (Kubernetes uses the same files). Metrics arrive every 15 s, so a new checkout shows up after up to half a minute.
 
 ## Tests
 
