@@ -5,20 +5,23 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 [![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
 
-**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests, observability in the cluster and autoscaling done; the Angular storefront is done). Done: User service (register, login, RS256 JWT + JWKS, refresh
-tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
-order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
-Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
-keeps its own price catalog from them, so checkout no longer calls Product. The checkout saga reserves stock,
-cancels on out-of-stock, customer cancel or payment timeout, and releases stock when needed.
-The Payment service completes the saga: a paid order is confirmed, its stock committed and the bought items taken
-out of the cart; a declined card or a timeout cancels it and releases the stock. Stripe test mode is optional: without
-keys a fake gateway is used (see "Payments" below).
-The Notification service emails the customer when an order is confirmed or cancelled (Mailpit locally, see
-"Emails" below); it keeps its own copy of users' contact details from User's events.
-Phase 3: logs, traces and metrics from every service flow into Grafana (Compose), a checkout's logs and traces can
-be found by its OrderId, and dashboards show the services, the message queues and the checkouts (see "Observability"
-below).
+**Status:** Phases 1–4 complete; only the demo video is still to be recorded (script: [docs/demo.md](docs/demo.md)).
+
+- **Phase 1, core services:** User (register, login, RS256 JWT + JWKS, refresh tokens), Product (catalog,
+  categories, stock, admin endpoints), Cart (Redis), Order (checkout, order history, cancel, admin status), the YARP
+  gateway, shared ServiceDefaults, an Aspire AppHost and Docker Compose.
+- **Phase 2, messaging and the checkout saga:** RabbitMQ + MassTransit with the transactional outbox. Order keeps its
+  own price catalog from Product's events. The checkout saga reserves stock and cancels on out-of-stock, customer
+  cancel or payment timeout. Payment (Stripe test mode, or a fake gateway without keys; see "Payments") confirms the
+  order, and a declined card cancels it and releases the stock. Notification emails the customer when an order is
+  confirmed or cancelled (Mailpit locally, see "Emails").
+- **Phase 3, observability:** logs, traces and metrics from every service flow into Grafana; a checkout's logs and
+  traces can be found by its OrderId, and dashboards show the services, the message queues and the checkouts (see
+  "Observability").
+- **Phase 4, delivery:** CI per changed service with images on GHCR, Kubernetes manifests on a local k3d cluster
+  with the observability stack, autoscaling of Product and the gateway under a k6 load test, the Angular storefront
+  (catalog, login, cart, Stripe checkout, my orders), and GitOps deploys: Argo CD rolls out what CI builds on
+  `main` (see "Run on Kubernetes" and "CI").
 
 ## Architecture
 
