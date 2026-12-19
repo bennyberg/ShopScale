@@ -1,0 +1,87 @@
+# RabbitMQ with the delayed-message-exchange (D45) and management plugins, as in Compose.
+# It keeps its data under its node name, rabbit@<hostname>: the StatefulSet's pod is always
+# called rabbitmq-0, so a replaced pod finds its queues again on the volume.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+    - name: management
+      port: 15672
+    - name: prometheus # queue metrics, scraped from Phase 4c on (D62)
+      port: 15692
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rabbitmq
+    spec:
+      automountServiceAccountToken: false # no Kubernetes API access needed
+      # Run as the image's rabbitmq user from the start. Started as root, the image writes its Erlang
+      # cookie as root on a fresh volume, then can't read it as rabbitmq: one crash on first start.
+      # fsGroup makes a root-owned volume writable for it; OnRootMismatch changes only the empty
+      # folder, never the cookie, which RabbitMQ requires to be readable by its owner alone.
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: rabbitmq
+          image: masstransit/rabbitmq:4.3.3
+          ports:
+            - { name: amqp, containerPort: 5672 }
+            - { name: management, containerPort: 15672 }
+            - { name: prometheus, containerPort: 15692 }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+            # Generated config file with the user and password (D41), loaded from conf.d at startup.
+            # subPath mounts one file, so the image's own files in conf.d stay.
+            - name: config
+              mountPath: /etc/rabbitmq/conf.d/20-shopscale.conf
+              subPath: 20-shopscale.conf
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 768Mi }
+      volumes:
+        - name: config
+          secret:
+            secretName: rabbitmq-secrets
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi

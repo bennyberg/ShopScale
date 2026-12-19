@@ -5,7 +5,7 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 [![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
 
-**Status:** Phases 1–3 complete; Phase 4 in progress (CI done). Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1–3 complete; Phase 4 in progress (CI and Kubernetes manifests done). Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -89,6 +89,32 @@ docker compose -f deploy/compose/docker-compose.yml up --build -d
   `docker compose -f deploy/compose/docker-compose.yml exec postgres bash /docker-entrypoint-initdb.d/init-databases.sh`
   (skips existing ones), and republish the catalog and the users once as admin, as described above.
   Phase 3 adds a Grafana password: run `init-secrets.sh` again before `up --build -d`
+
+## Run on Kubernetes (local k3d)
+
+The same system on a local Kubernetes cluster: [k3d](https://k3d.io) runs k3s inside Docker. The manifests are in
+`deploy/k8s/` (Kustomize: `base/` for everything, `overlays/local/` for this cluster). The cluster pulls the images
+CI pushed to GHCR, so it runs what `main` built, not your local changes.
+
+1. Install k3d (one binary; Linux/WSL): download `k3d-linux-amd64` from the
+   [k3d releases](https://github.com/k3d-io/k3d/releases), then `install -m 755 k3d-linux-amd64 ~/.local/bin/k3d`.
+2. The images are private: create a GitHub token (Settings → Developer settings → Personal access tokens → Tokens
+   (classic)) with **only** the `read:packages` scope, and save it to `deploy/k8s/overlays/local/secrets/ghcr_token`
+   (gitignored).
+3. Start everything (creates the cluster, the secrets, applies the manifests, waits; a few minutes the first time):
+
+```bash
+deploy/k8s/overlays/local/up.sh
+```
+
+- API: http://localhost:8088/api/products (`deploy/compose/smoke-test.sh http://localhost:8088` runs the smoke test)
+- Emails: http://mailpit.localhost:8088
+- Secrets come from `deploy/compose/secrets` (created if missing), so the admin password and Stripe keys are the
+  same as in Compose. With Stripe keys set there is no webhook forwarder in the cluster yet, so payments stay pending.
+- Look around: `kubectl -n shopscale get pods`, `kubectl -n shopscale logs deploy/order`,
+  `kubectl -n shopscale describe pod <name>`
+- New CI build of `main`: `kubectl -n shopscale rollout restart deployment` (pods pull `latest` again)
+- Stop and delete everything, data included: `k3d cluster delete shopscale`
 
 ## Payments
 

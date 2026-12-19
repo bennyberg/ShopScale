@@ -1,0 +1,26 @@
+# The whole ShopScale system for Kubernetes, without anything environment-specific (D64).
+# Environments live in ../overlays: they add the ingress, dev-only pieces and image tags.
+# Secrets and the Postgres init script are not in here: create-local-secrets.sh (or, on a
+# server, your own process) creates them in the cluster, so nothing secret is committed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: shopscale
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: shopscale
+
+resources:
+  - namespace.yaml
+  - common-config.yaml
+  - infra/postgres.yaml
+  - infra/redis.yaml
+  - infra/rabbitmq.yaml
+  - services/user.yaml
+  - services/notification.yaml
+  - services/product.yaml
+  - services/cart.yaml
+  - services/order.yaml
+  - services/payment.yaml
+  - services/gateway.yaml

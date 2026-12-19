@@ -101,6 +101,7 @@ An online store built as independently deployable microservices: users, product 
 | D61 | **The payment outcome links to the checkout trace.** Payment stores the trace context of the CreatePayment handling with the payment; the webhook/simulate request adds an OpenTelemetry span link to it. A checkout is two traces: the checkout request (gateway → Order → Cart → saga → Product → Payment) and the payment outcome (→ Payment → saga → Product, Cart → Notification), joined by the link | The outcome comes minutes later from Stripe: a link says "caused by" without a trace that lasts minutes |
 | D62 | **Dashboards and checkout metrics (Phase 3b):** three Grafana dashboards provisioned from JSON files in the repo (folder ShopScale, read-only in the UI): **Services** (rate, 5xx share, p95 per service and route, memory), **Messaging** (queue depth, `_error` queues, queues without a consumer, handled/failed messages per type) and **Checkout**. Order's meter `ShopScale.Order` has counters `shopscale.checkout.started/confirmed/cancelled{reason}/refunds` and a gauge `shopscale.checkout.sagas{state}` that a background service fills from a `GROUP BY CurrentState` query every 15 s (index on `CurrentState`). Cancel reasons are mapped to four fixed labels (out_of_stock, payment_timeout, payment_failed, customer); every counter series is reported at 0 at start-up so `increase()` doesn't miss the first one. Prometheus scrapes RabbitMQ's built-in `rabbitmq_prometheus` endpoint for queue depth and consumers | The gauge counts saga rows, so it is right after restarts and with several Order instances; counters show the flow over time. Caveat: a counter increments inside the saga step, so a step that fails and is retried can count twice: fine for dashboards, not for accounting. RabbitMQ already knows queue depth: no code needed |
 | D63 | **CI (Phase 4a):** one GitHub Actions workflow (`.github/workflows/ci.yml`). A first job finds the services whose folders changed (`dorny/paths-filter`; a change to Contracts, ServiceDefaults, TestSupport, SDK settings or the workflow counts for all); a matrix job per changed service runs its own test project (Testcontainers on the runner's Docker) and builds its image. Pull requests build only; a push to `main` pushes `ghcr.io/<owner>/shopscale-<service>` tagged with the full commit SHA and `latest`. A fixed-name "CI result" job sums up the matrix for branch protection. Manual runs build everything | "Per service" (D12) without seven copies of the same file; untouched services aren't rebuilt; no images from unmerged branches; deployments pin the SHA, so a rollback is the previous SHA |
+| D64 | **Kubernetes manifests (Phase 4b):** plain YAML with **Kustomize** in `deploy/k8s/`: `base/` (namespace, shared settings, Postgres/Redis/RabbitMQ as single-instance **StatefulSets** with the Compose images and a volume each, one Deployment + Service per .NET service) and `overlays/local/` (Mailpit, Traefik ingress on `localhost:8088`, image tag `latest`). Local cluster: **k3d** (k3s in Docker). Images are pulled from private GHCR with a pull secret made from a read:packages token. Secrets are not in the manifests: `up.sh` creates them from the Compose secret files (same host names) and mounts them at `/run/secrets` (D41), so no code changed. Like Compose's `depends_on`, a busybox init container waits for each service's dependencies (Product for Order, User for Notification: D46/D57). Pods don't mount a service-account token (they don't use the Kubernetes API, and its mount would collide with `/run/secrets`); .NET containers run as non-root with no capabilities | Kustomize is built into kubectl and has no template language: what you read is what's deployed; k3d is the same k3s as the planned server; StatefulSets keep the infrastructure explainable (operators later if needed); GHCR pulls test the same path the server uses |
 
 ---
 
@@ -147,7 +148,7 @@ An online store built as independently deployable microservices: users, product 
 ├── web/                         # Next.js storefront
 ├── deploy/
 │   ├── compose/                 # docker-compose.yml (+ infra: postgres, redis, rabbitmq, observability)
-│   └── k8s/                     # manifests or Helm/Kustomize
+│   └── k8s/                     # Kustomize: base/ + overlays/local/ (k3d), D64
 └── .github/workflows/
 ```
 
@@ -371,14 +372,14 @@ Prometheus, Grafana, Loki, Tempo in Compose (D60); dashboards; end-to-end tracin
 
 ### Phase 4 — CI/CD & Production
 GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s manifests; deploy to k3s; HorizontalPodAutoscaler on at least one service; minimal Next.js storefront; README with architecture diagram and demo video.
-4a: CI: tests and images per changed service, pushed to GHCR from `main` (D63).
+4a: CI: tests and images per changed service, pushed to GHCR from `main` (D63). 4b: Kubernetes manifests (Kustomize), running on a local k3d cluster (D64).
 **Done when:** a push to `main` deploys automatically, and autoscaling can be demonstrated under load.
 
 ---
 
 ## 14. Open Questions
 
-- **Deployment target:** public VPS running k3s (leaning) vs. local Kubernetes + recorded demo. Decide at Phase 4 after measuring real RAM usage. Measured in Compose after Phase 3a (idle after a few checkouts): about 2.3 GB for 16 containers, of which about 1.2 GB is observability (Grafana 0.4, Tempo 0.3, Loki 0.23, Prometheus 0.15, collector 0.14).
+- **Deployment target:** public VPS running k3s (leaning) vs. local Kubernetes + recorded demo. Decide at Phase 4 after measuring real RAM usage. Measured in Compose after Phase 3a (idle after a few checkouts): about 2.3 GB for 16 containers, of which about 1.2 GB is observability (Grafana 0.4, Tempo 0.3, Loki 0.23, Prometheus 0.15, collector 0.14). Measured on k3d after Phase 4b (no observability yet, after a few checkouts): ShopScale pods about 1.2 GB (Order 0.18, other .NET services 0.08–0.14 each, RabbitMQ 0.14, Postgres 0.12), the whole k3s node about 2.5 GB including k3s itself and system pods. With the observability stack, a server needs about 4 GB; 8 GB leaves room for autoscaling.
 - **Concurrent checkouts:** should a user be blocked from starting a second checkout while one is pending? Decide in Phase 2.
 - **Changing email in `PUT /users/me`:** not supported yet (only name/phone). Needs a uniqueness check and probably re-verification; it would publish `UserContactChanged` like a name/phone change (D57).
 - **Deleting an account:** no endpoint yet. `UserDeleted` (with `Version`) is defined and Notification already handles it (erases the contact); User would publish it, and other services' data for that user needs a decision (keep orders, anonymise?).

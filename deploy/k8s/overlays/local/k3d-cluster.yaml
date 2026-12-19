@@ -1,0 +1,11 @@
+# A local k3s cluster inside Docker (D64), created by ./up.sh. Delete it: k3d cluster delete shopscale
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: shopscale
+servers: 1 # one node runs everything; it still includes Traefik, local storage and metrics-server
+agents: 0
+ports:
+  # localhost:8088 -> the cluster's load balancer -> Traefik (port 80). 8080 is left to Compose.
+  - port: 8088:80
+    nodeFilters: [loadbalancer]

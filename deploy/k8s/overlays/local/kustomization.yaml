@@ -1,0 +1,23 @@
+# Local cluster (k3d, D64): the base plus a fake mail server and an ingress on localhost.
+# Apply it with ./up.sh, which also creates the cluster and the secrets.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: shopscale
+
+resources:
+  - ../../base
+  - mailpit.yaml
+  - ingress.yaml
+
+# What main built last. "latest" makes Kubernetes pull on every pod start, so
+# `kubectl -n shopscale rollout restart deployment` picks up a new CI build. A server
+# overlay pins commit SHAs instead (Phase 4c).
+images:
+  - { name: ghcr.io/bennyberg/shopscale-user, newTag: latest }
+  - { name: ghcr.io/bennyberg/shopscale-notification, newTag: latest }
+  - { name: ghcr.io/bennyberg/shopscale-product, newTag: latest }
+  - { name: ghcr.io/bennyberg/shopscale-cart, newTag: latest }
+  - { name: ghcr.io/bennyberg/shopscale-order, newTag: latest }
+  - { name: ghcr.io/bennyberg/shopscale-payment, newTag: latest }
+  - { name: ghcr.io/bennyberg/shopscale-gateway, newTag: latest }
