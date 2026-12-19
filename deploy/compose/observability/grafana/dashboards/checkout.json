@@ -52,7 +52,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(shopscale_checkout_sagas{state=\"AwaitingPayment\"}) or vector(0)",
+          "expr": "max(shopscale_checkout_sagas{state=\"AwaitingPayment\"}) or vector(0)",
           "legendFormat": "",
           "instant": true
         }
@@ -105,7 +105,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(shopscale_checkout_sagas{state=\"ReservingStock\"}) or vector(0)",
+          "expr": "max(shopscale_checkout_sagas{state=\"ReservingStock\"}) or vector(0)",
           "legendFormat": "",
           "instant": true
         }
@@ -405,7 +405,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (state) (shopscale_checkout_sagas{state=~\"ReservingStock|AwaitingPayment\"})",
+          "expr": "max by (state) (shopscale_checkout_sagas{state=~\"ReservingStock|AwaitingPayment\"})",
           "legendFormat": "{{state}}"
         }
       ],
@@ -570,7 +570,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (state) (shopscale_checkout_sagas)",
+          "expr": "max by (state) (shopscale_checkout_sagas)",
           "legendFormat": "{{state}}",
           "instant": true
         }

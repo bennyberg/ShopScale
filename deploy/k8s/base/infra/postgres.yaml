@@ -48,7 +48,7 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
-            # postgres_password and one <service>_db_password per database (create-local-secrets.sh).
+            # postgres_password and one <service>_db_password per database (overlays/local/up.sh).
             - name: secrets
               mountPath: /run/secrets
               readOnly: true

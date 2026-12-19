@@ -29,7 +29,7 @@ spec:
       # collide with our read-only secret volume at /run/secrets (/var/run is /run).
       automountServiceAccountToken: false
       imagePullSecrets:
-        - name: ghcr-pull # private GHCR images (create-local-secrets.sh)
+        - name: ghcr-pull # private GHCR images (overlays/local/up.sh)
       securityContext:
         runAsNonRoot: true
         seccompProfile: { type: RuntimeDefault }
@@ -45,6 +45,13 @@ spec:
           env:
             - name: OTEL_SERVICE_NAME
               value: gateway
+            # The pod's name, from Kubernetes (the "downward API"). As service.instance.id it becomes the
+            # instance label in Prometheus, so two pods of one service don't overwrite each other's metrics (D65).
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: { fieldPath: metadata.name }
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.instance.id=$(POD_NAME)
           # Startup: up to 2 minutes for migrations. Live: restart the container if it hangs.
           # Ready: send traffic only when the database and RabbitMQ answer.
           startupProbe:
