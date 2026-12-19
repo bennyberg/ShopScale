@@ -51,7 +51,7 @@ An online store built as independently deployable microservices: users, product 
 | D11 | **Grafana stack** (Prometheus, Loki, Jaeger/Tempo) via **OpenTelemetry**; **Serilog** for structured logs. No ELK | Much lighter than Elasticsearch; one UI |
 | D12 | **GitHub Actions** → GHCR; **k3s** for production | K8s is more relevant than Swarm in the job market |
 | D13 | Money as **integer minor units (cents)** + ISO currency code | Avoids floating-point errors |
-| D14 | **Next.js** minimal storefront | Owner already knows it; backend is the focus |
+| D14 | **Angular** minimal storefront (TypeScript, standalone components). Changed from Next.js before Phase 4c, at the owner's request. Angular is new to the owner, so its concepts are explained as they come up, like .NET's (§0) | Angular + ASP.NET Core is a common pairing in companies hiring .NET developers; still TypeScript; the backend remains the focus (a polished frontend is a non-goal, §1) |
 | D15 | **One project per service**, organized by folders (`Controllers/`, `Domain/`, `Data/`, `Auth/`, `Contracts/`, …) | Fewest moving parts; easy to explain; layering can be added later if a service grows |
 | D16 | User service uses **`AddIdentityCore<AppUser>`** + EF stores (users, roles, password hashing, lockout) and issues its **own RS256 JWTs**; no `MapIdentityApi` | Built-in Identity endpoints issue opaque tokens, which conflicts with RS256 + JWKS (§5) |
 | D17 | **Refresh tokens:** random 256-bit, stored only as SHA-256 hash, rotated on every refresh, grouped in a family; reuse of a revoked token revokes the whole family. Concurrent rotation guarded by Postgres `xmin` | Stolen/replayed tokens are detected; a DB leak doesn't leak usable tokens |
@@ -121,7 +121,7 @@ An online store built as independently deployable microservices: users, product 
 | Local dev | .NET Aspire AppHost; Docker Compose |
 | CI/CD | GitHub Actions, GHCR |
 | Deployment | k3s (target environment: see §14) |
-| Frontend | Next.js |
+| Frontend | Angular (D14) |
 
 ---
 
@@ -145,7 +145,7 @@ An online store built as independently deployable microservices: users, product 
 │       ├── Payment/
 │       └── Notification/
 ├── tests/                       # one test project per service
-├── web/                         # Next.js storefront
+├── web/                         # Angular storefront (D14)
 ├── deploy/
 │   ├── compose/                 # docker-compose.yml (+ infra: postgres, redis, rabbitmq, observability)
 │   └── k8s/                     # Kustomize: base/ + overlays/local/ (k3d), D64
@@ -371,7 +371,7 @@ Prometheus, Grafana, Loki, Tempo in Compose (D60); dashboards; end-to-end tracin
 **Done when:** one checkout is visible as a single trace across all involved services, and logs are searchable by OrderId in Grafana.
 
 ### Phase 4 — CI/CD & Production
-GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s manifests; deploy to k3s; HorizontalPodAutoscaler on at least one service; minimal Next.js storefront; README with architecture diagram and demo video.
+GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s manifests; deploy to k3s; HorizontalPodAutoscaler on at least one service; minimal Angular storefront (D14); README with architecture diagram and demo video.
 4a: CI: tests and images per changed service, pushed to GHCR from `main` (D63). 4b: Kubernetes manifests (Kustomize), running on a local k3d cluster (D64).
 **Done when:** a push to `main` deploys automatically, and autoscaling can be demonstrated under load.
 
@@ -385,4 +385,5 @@ GitHub Actions per service (path filters, tests, image build, push to GHCR); K8s
 - **Deleting an account:** no endpoint yet. `UserDeleted` (with `Version`) is defined and Notification already handles it (erases the contact); User would publish it, and other services' data for that user needs a decision (keep orders, anonymise?).
 - **Alerts:** none yet (decided in Phase 3b). Candidates for Phase 4: a message in an `_error` queue, a queue without a consumer, 5xx share above a threshold, sagas stuck in AwaitingPayment; where to send them (email via Mailpit/real SMTP, Slack?) is open.
 - **Saga tests and the real repository:** MassTransit's test harness swaps the EF saga repository for an in-memory one, so the saga tests don't exercise the Postgres repository or its locking (D50). A test with the real repository (Testcontainers Postgres) would close the gap.
+- **Angular storefront details** (decide when the storefront step starts): client-side only (SPA) or with server-side rendering (Angular SSR); how it's served (static files from an nginx container behind the ingress, on the same host as `/api` so no CORS is needed, vs. a separate host with CORS on the gateway); UI components (Angular Material vs. plain CSS); state (Angular signals and services vs. a store library such as NgRx); Stripe card form (Stripe.js directly vs. a community wrapper such as ngx-stripe); where tokens live in the browser (memory + refresh token vs. storage), given D17's refresh-token rotation.
 - **`OrderShipped`:** no shipping step exists yet; Notification will send a "shipped" email once Order publishes it.
