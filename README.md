@@ -5,7 +5,7 @@ Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
 [![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
 
-**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests, observability in the cluster and autoscaling done). Done: User service (register, login, RS256 JWT + JWKS, refresh
+**Status:** Phases 1–3 complete; Phase 4 in progress (CI, Kubernetes manifests, observability in the cluster and autoscaling done; the Angular storefront has its catalog and product pages so far). Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -25,6 +25,7 @@ below).
 - .NET SDK 10.0.4xx (pinned in `global.json`)
 - Docker (running)
 - `openssl` (to generate a JWT signing key)
+- For storefront development only: Node.js 24 (`nvm install 24`; `web/.nvmrc` pins it)
 
 ## Run everything with Aspire (recommended for development)
 
@@ -71,8 +72,8 @@ before the Notification service existed get no emails until you run `POST /api/u
 
 ## Run the whole system with Docker Compose
 
-Everything runs in containers; only the gateway (http://localhost:8080) and the Mailpit inbox
-(http://localhost:8025) are published.
+Everything runs in containers; only the storefront (http://localhost:8081), the gateway (http://localhost:8080) and
+the Mailpit inbox (http://localhost:8025) are published.
 
 ```bash
 ./deploy/compose/init-secrets.sh                                   # once: generates secrets (gitignored)
@@ -107,6 +108,7 @@ CI pushed to GHCR, so it runs what `main` built, not your local changes.
 deploy/k8s/overlays/local/up.sh
 ```
 
+- Storefront: http://localhost:8088
 - API: http://localhost:8088/api/products (`deploy/compose/smoke-test.sh http://localhost:8088` runs the smoke test)
 - Emails: http://mailpit.localhost:8088
 - Grafana: http://grafana.localhost:8088 (user `admin`, password: `cat deploy/compose/secrets/grafana_admin_password`),
@@ -226,18 +228,37 @@ Dashboards (Grafana → Dashboards → folder **ShopScale**):
 They are files in `deploy/compose/observability/grafana/dashboards/` and read-only in Grafana: change the JSON and
 restart Grafana (Compose) or run `up.sh` again (Kubernetes uses the same files). Metrics arrive every 15 s, so a new checkout shows up after up to half a minute.
 
+## Storefront (Angular)
+
+A minimal shop in [web/](web/), written in Angular with Angular Material (DESIGN.md D14, D67–D71). So far: the
+catalog (category filter, search, paging) and product pages; login, the cart and checkout come next.
+
+- In Compose and Kubernetes it runs as the `web` container: nginx serves the built app on the same address as the
+  API (see the URLs above), so the browser needs no CORS.
+- To work on it with live reload, start the backend (Compose or Aspire), then:
+
+```bash
+cd web
+nvm use              # Node 24, from .nvmrc
+npm ci               # once, and after package-lock.json changes
+npm start            # http://localhost:4200; /api goes to Compose's gateway on 8080
+API_URL=http://localhost:5080 npm start   # the same against Aspire's gateway
+```
+
 ## Tests
 
 ```bash
 dotnet test   # needs Docker: integration tests start a throwaway Postgres with Testcontainers;
               # RabbitMQ is replaced by MassTransit's in-memory test harness
+cd web && npx ng test --watch=false   # storefront unit tests (Vitest, no browser needed)
 ```
 
 ## CI
 
 GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull request and every push to
 `main`. It works out which services changed (a change to `src/Contracts`, `src/ServiceDefaults` or the test helpers
-counts for all of them) and, for each one, runs its test project and builds its Docker image. On `main` the images
+counts for all of them) and, for each one, runs its test project and builds its Docker image. A change under `web/`
+runs the storefront's unit tests and builds its nginx image (`shopscale-web`). On `main` the images
 are pushed to GitHub's registry as `ghcr.io/bennyberg/shopscale-<service>`, tagged with the commit SHA and `latest`.
 "Run workflow" on the Actions tab builds every service.
 

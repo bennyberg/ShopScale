@@ -1,0 +1,25 @@
+<a mat-button routerLink="/"><mat-icon>arrow_back</mat-icon> All products</a>
+
+@if (product.isLoading()) {
+  <mat-progress-bar mode="indeterminate" />
+}
+
+@if (notFound()) {
+  <p class="message">This product doesn't exist or was removed.</p>
+} @else if (product.error()) {
+  <p class="message" role="alert">Couldn't load the product. Is the API running?</p>
+} @else if (product.value(); as p) {
+  <article>
+    <h1>{{ p.name }}</h1>
+    <p class="price">{{ p.priceCents | money: p.currency }}</p>
+    <mat-chip-set aria-label="Categories">
+      @for (c of p.categories; track c.id) {
+        <mat-chip [routerLink]="['/']" [queryParams]="{ category: c.slug }">{{ c.name }}</mat-chip>
+      }
+    </mat-chip-set>
+    <p class="description">{{ p.description }}</p>
+    <p class="stock" [class.out]="p.available === 0">
+      {{ p.available > 0 ? p.available + ' in stock' : 'Out of stock' }}
+    </p>
+  </article>
+}

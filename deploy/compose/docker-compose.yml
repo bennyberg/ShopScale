@@ -277,6 +277,17 @@ services:
       order: { condition: service_started }
       payment: { condition: service_started }
 
+  # The Angular storefront (D67): nginx serves the built app and forwards /api to the gateway,
+  # so pages and API share one origin. http://localhost:8081
+  web:
+    build: { context: ../../web }
+    image: shopscale/web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8081}:8080"
+    depends_on:
+      gateway: { condition: service_started }
+
   # Only with real Stripe keys: docker compose --profile stripe up -d (D54).
   # Forwards Stripe's webhook events to the gateway, the same way Stripe would call it in production.
   stripe-cli:

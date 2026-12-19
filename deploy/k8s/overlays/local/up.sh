@@ -74,6 +74,7 @@ for workload in $(kubectl -n "$ns" get statefulset,deployment -o name); do
 done
 
 echo
+echo "Shop:    http://localhost:8088"
 echo "API:     http://localhost:8088/api/products"
 echo "Mail:    http://mailpit.localhost:8088"
 echo "Grafana: http://grafana.localhost:8088 (user admin, password: cat deploy/compose/secrets/grafana_admin_password)"
