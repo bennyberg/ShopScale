@@ -26,6 +26,7 @@ resources:
   - services/order.yaml
   - services/payment.yaml
   - services/gateway.yaml
+  - services/web.yaml
   # Observability (D60, D65): the same config files and dashboards as Compose.
   - ../../compose/observability
   - observability/otel-collector.yaml

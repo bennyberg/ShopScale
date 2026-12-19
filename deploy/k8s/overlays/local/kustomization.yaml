@@ -21,3 +21,4 @@ images:
   - { name: ghcr.io/bennyberg/shopscale-order, newTag: latest }
   - { name: ghcr.io/bennyberg/shopscale-payment, newTag: latest }
   - { name: ghcr.io/bennyberg/shopscale-gateway, newTag: latest }
+  - { name: ghcr.io/bennyberg/shopscale-web, newTag: latest }

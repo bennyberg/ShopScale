@@ -1,0 +1,36 @@
+article {
+  max-width: 720px;
+  margin-top: 16px;
+}
+
+h1 {
+  font: var(--mat-sys-headline-medium);
+  margin-bottom: 8px;
+}
+
+.price {
+  font: var(--mat-sys-title-large);
+  color: var(--mat-sys-primary);
+}
+
+mat-chip {
+  cursor: pointer;
+}
+
+.description {
+  white-space: pre-line;
+  margin: 24px 0;
+}
+
+.stock {
+  color: var(--mat-sys-primary);
+
+  &.out {
+    color: var(--mat-sys-error);
+  }
+}
+
+.message {
+  margin: 32px 0;
+  text-align: center;
+}

@@ -1,5 +1,6 @@
-# CI (D63): for every service whose code changed, run its tests and build its Docker image.
-# Pull requests only build; a push to main also pushes the images to GHCR, tagged with the commit SHA and "latest".
+# CI (D63): for every service whose code changed, run its tests and build its Docker image; the same
+# for the Angular storefront in web/ (D67). Pull requests only build; a push to main also pushes the
+# images to GHCR, tagged with the commit SHA and "latest".
 name: CI
 
 on:
@@ -26,6 +27,7 @@ jobs:
       pull-requests: read # paths-filter lists a PR's files through the API
     outputs:
       services: ${{ steps.pick.outputs.services }}
+      web: ${{ steps.pick.outputs.web }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -48,17 +50,22 @@ jobs:
             payment:      [*shared, src/Services/Payment/**,      tests/Payment.Tests/**]
             notification: [*shared, src/Services/Notification/**, tests/Notification.Tests/**]
             gateway:      [*shared, src/Gateway/**,               tests/Gateway.Tests/**]
+            # The storefront shares no code with the .NET services.
+            web:          [web/**, .github/workflows/ci.yml]
       - id: pick
         env:
           CHANGED: ${{ steps.filter.outputs.changes }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             services='["user","product","cart","order","payment","notification","gateway"]'
+            web=true
           else
-            services=$(jq -c 'map(select(. != "shared"))' <<< "$CHANGED")
+            services=$(jq -c 'map(select(. != "shared" and . != "web"))' <<< "$CHANGED")
+            web=$(jq 'index("web") != null' <<< "$CHANGED")
           fi
           echo "services=$services" >> "$GITHUB_OUTPUT"
-          echo "Services to build: $services" >> "$GITHUB_STEP_SUMMARY"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "Services to build: $services, storefront: $web" >> "$GITHUB_STEP_SUMMARY"
 
   service:
     name: ${{ matrix.service }}
@@ -133,10 +140,63 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
+  # The Angular storefront (D67): unit tests with Vitest, then the nginx image.
+  web:
+    name: web
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm # caches ~/.npm, keyed on the lock file
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      # Vitest in a simulated browser (jsdom): no real browser needed on the runner.
+      - name: Test
+        run: npx ng test --watch=false
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/shopscale-web
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: web
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
   # One check with a fixed name, for branch protection: the matrix job names change with what was built.
   ci:
     name: CI result
-    needs: [changes, service]
+    needs: [changes, service, web]
     if: always()
     runs-on: ubuntu-latest
     steps:

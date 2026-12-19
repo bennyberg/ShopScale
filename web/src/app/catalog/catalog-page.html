@@ -1,0 +1,63 @@
+<section class="filters">
+  <mat-chip-listbox
+    aria-label="Category"
+    [value]="category() ?? ''"
+    (change)="selectCategory($event)"
+  >
+    <mat-chip-option value="">All</mat-chip-option>
+    @for (c of categoryList(); track c.id) {
+      <mat-chip-option [value]="c.slug">{{ c.name }}</mat-chip-option>
+    }
+  </mat-chip-listbox>
+
+  <mat-form-field class="search" appearance="outline" subscriptSizing="dynamic">
+    <mat-label>Search products</mat-label>
+    <input
+      #box
+      matInput
+      type="search"
+      [value]="search() ?? ''"
+      (keyup.enter)="submitSearch(box.value)"
+    />
+    <mat-icon matSuffix>search</mat-icon>
+  </mat-form-field>
+</section>
+
+@if (products.isLoading()) {
+  <mat-progress-bar mode="indeterminate" />
+}
+
+@if (products.error()) {
+  <p class="message" role="alert">Couldn't load products. Is the API running?</p>
+} @else if (products.hasValue() && items().length === 0) {
+  <p class="message">No products match.</p>
+}
+
+<section class="grid">
+  @for (p of items(); track p.id) {
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-card-title>
+          <a [routerLink]="['/products', p.id]">{{ p.name }}</a>
+        </mat-card-title>
+        <mat-card-subtitle>{{ p.priceCents | money: p.currency }}</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content>
+        <p class="description">{{ p.description }}</p>
+        <p class="stock" [class.out]="p.available === 0">
+          {{ p.available > 0 ? p.available + ' in stock' : 'Out of stock' }}
+        </p>
+      </mat-card-content>
+    </mat-card>
+  }
+</section>
+
+@if (totalCount() > pageSize) {
+  <mat-paginator
+    [length]="totalCount()"
+    [pageSize]="pageSize"
+    [pageIndex]="page() - 1"
+    [hidePageSize]="true"
+    (page)="changePage($event)"
+  />
+}
