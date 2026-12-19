@@ -3,7 +3,9 @@
 An e-commerce platform built as .NET 10 microservices: a portfolio project.
 Architecture, decisions and phases are in [DESIGN.md](DESIGN.md).
 
-**Status:** Phases 1–3 complete. Done: User service (register, login, RS256 JWT + JWKS, refresh
+[![CI](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bennyberg/e-commerce-platform/actions/workflows/ci.yml)
+
+**Status:** Phases 1–3 complete; Phase 4 in progress (CI done). Done: User service (register, login, RS256 JWT + JWKS, refresh
 tokens), Product service (catalog, categories, stock, admin endpoints), Cart service (Redis), Order service (checkout,
 order history, cancel, admin status), YARP gateway, shared ServiceDefaults, Aspire AppHost, Docker Compose.
 Phase 2 so far: RabbitMQ + MassTransit with the transactional outbox; Product publishes product events and Order
@@ -184,3 +186,12 @@ restart Grafana. Metrics arrive every 15 s, so a new checkout shows up after up 
 dotnet test   # needs Docker: integration tests start a throwaway Postgres with Testcontainers;
               # RabbitMQ is replaced by MassTransit's in-memory test harness
 ```
+
+## CI
+
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull request and every push to
+`main`. It works out which services changed (a change to `src/Contracts`, `src/ServiceDefaults` or the test helpers
+counts for all of them) and, for each one, runs its test project and builds its Docker image. On `main` the images
+are pushed to GitHub's registry as `ghcr.io/bennyberg/shopscale-<service>`, tagged with the commit SHA and `latest`.
+"Run workflow" on the Actions tab builds every service.
+

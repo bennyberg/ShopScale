@@ -1,0 +1,149 @@
+# CI (D63): for every service whose code changed, run its tests and build its Docker image.
+# Pull requests only build; a push to main also pushes the images to GHCR, tagged with the commit SHA and "latest".
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: # run by hand from the Actions tab: builds every service
+
+# A newer push to the same PR cancels the run still going; runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Find changed services
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists a PR's files through the API
+    outputs:
+      services: ${{ steps.pick.outputs.services }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          # A change to shared code, the SDK settings or this workflow counts for every service.
+          filters: |
+            shared: &shared
+              - src/Contracts/**
+              - src/ServiceDefaults/**
+              - tests/TestSupport/**
+              - Directory.Build.props
+              - global.json
+              - .dockerignore
+              - .github/workflows/ci.yml
+            user:         [*shared, src/Services/User/**,         tests/User.Tests/**]
+            product:      [*shared, src/Services/Product/**,      tests/Product.Tests/**]
+            cart:         [*shared, src/Services/Cart/**,         tests/Cart.Tests/**]
+            order:        [*shared, src/Services/Order/**,        tests/Order.Tests/**]
+            payment:      [*shared, src/Services/Payment/**,      tests/Payment.Tests/**]
+            notification: [*shared, src/Services/Notification/**, tests/Notification.Tests/**]
+            gateway:      [*shared, src/Gateway/**,               tests/Gateway.Tests/**]
+      - id: pick
+        env:
+          CHANGED: ${{ steps.filter.outputs.changes }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            services='["user","product","cart","order","payment","notification","gateway"]'
+          else
+            services=$(jq -c 'map(select(. != "shared"))' <<< "$CHANGED")
+          fi
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          echo "Services to build: $services" >> "$GITHUB_STEP_SUMMARY"
+
+  service:
+    name: ${{ matrix.service }}
+    needs: changes
+    if: needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to GHCR with the workflow's own token
+    strategy:
+      fail-fast: false # one service failing doesn't stop the others
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Locate project
+        id: paths
+        env:
+          SERVICE: ${{ matrix.service }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          name="${SERVICE^}" # order -> Order
+          if [ "$SERVICE" = gateway ]; then dockerfile=src/Gateway/Dockerfile
+          else dockerfile="src/Services/$name/$name.Api/Dockerfile"; fi
+          {
+            echo "tests=tests/$name.Tests"
+            echo "dockerfile=$dockerfile"
+            echo "image=ghcr.io/${OWNER,,}/shopscale-$SERVICE" # image names must be lower case
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # Integration tests start Postgres with Testcontainers: the Ubuntu runner has Docker.
+      - name: Test
+        run: dotnet test ${{ steps.paths.outputs.tests }} -c Release
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Tags: the full commit SHA (what deployments use) and "latest" on main. Also adds OCI labels,
+      # including the source repository, which links the GHCR package to this repo.
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ${{ steps.paths.outputs.image }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ steps.paths.outputs.dockerfile }}
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # One check with a fixed name, for branch protection: the matrix job names change with what was built.
+  ci:
+    name: CI result
+    needs: [changes, service]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done
